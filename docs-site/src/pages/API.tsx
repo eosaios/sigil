@@ -7,8 +7,14 @@ export const ApiPage = defineComponent(() => {
     return () => h('div', { style: 'max-width: 800px; padding: 32px 0;' },
         h('h1', { style: 'font-size: 32px; font-weight: 700; color: #111827; margin: 0 0 8px 0;' }, '📖 API 参考'),
         h('p', { style: 'font-size: 16px; color: #6b7280; margin: 0 0 48px 0; line-height: 1.6;' },
-            'Sigil 框架完整 API 文档'
+            'Sigil 常用 API，完整签名见 runtime/types.d.ts'
         ),
+
+        h(ApiTable, { items: [
+            { name: 'resource(source, load)', type: 'get / reload / dispose', description: 'load 接收键与 AbortSignal，读取 loading、ready 或 error 状态' },
+            { name: 'unmount(node)', type: 'void', description: '立即释放组件、事件与绑定，移除根节点' },
+            { name: 'createRouter({ basePath })', type: 'router', description: 'addRoute 注册页面，mount 返回清理函数，navigate 支持 replace' },
+        ]}),
 
         // signal
         h('div', { style: 'margin-bottom: 64px;' },
@@ -40,7 +46,7 @@ export const ApiPage = defineComponent(() => {
         h('div', { style: 'margin-bottom: 64px;' },
             h('h2', { style: 'font-size: 22px; font-weight: 600; color: #111827; margin: 0 0 16px 0;' }, 'effect'),
             h('p', { style: 'font-size: 15px; color: #4b5563; margin: 0 0 16px 0;' }, '创建副作用函数，自动追踪 signal 依赖' ),
-            h(CodeBlock, { lang: 'typescript', code: 'function effect(fn: (onCleanup: (fn: () => void)) => void | (() => void)): () => void' }),
+            h(CodeBlock, { lang: 'typescript', code: 'function effect(fn: (onCleanup: (fn: () => void) => void) => void | (() => void)): () => void' }),
             h('p', { style: 'font-size: 15px; color: #4b5563; margin: 16px 0 8px 0;' }, '参数：'),
             h(ApiTable, { items: [
                 { name: 'fn', type: 'Function', description: '副作用函数，可返回清理函数' },

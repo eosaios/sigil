@@ -8,34 +8,86 @@ use std::path::Path;
 use crate::compiler;
 
 pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
-    // Clean output directory
-    if output_dir.exists() {
-        fs::remove_dir_all(output_dir)?;
+    // Never recursively remove an arbitrary directory supplied by a caller.
+    for path in [
+        root_dir.join("src"),
+        root_dir.join("public"),
+        root_dir.join("index.html"),
+        output_dir.to_owned(),
+    ] {
+        anyhow::ensure!(!path.is_symlink(), "refusing symlink {}", path.display());
     }
+    let src_dir = root_dir.join("src").canonicalize()?;
+    let mut files = Vec::new();
+    collect_source_files(&src_dir, &mut files)?;
+    files.sort();
     fs::create_dir_all(output_dir)?;
+    let out = output_dir.canonicalize()?;
+    let root = root_dir.canonicalize()?;
+    anyhow::ensure!(
+        !root.starts_with(&out)
+            && !out.starts_with(&src_dir)
+            && !out.starts_with(root.join("public")),
+        "output overlaps project sources"
+    );
+    let marker = out.join(".sigil-build");
+    anyhow::ensure!(!marker.is_symlink(), "invalid output marker");
+    if out.read_dir()?.next().is_some() {
+        anyhow::ensure!(
+            fs::read_to_string(&marker).is_ok_and(|s| s == "sigil-dist-v1"),
+            "use an empty output directory or a previous Sigil build"
+        );
+    }
 
+    // Finish compilation before replacing a previous build. Stage on the same filesystem.
+    let parent = out
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("invalid output"))?;
+    let stage = parent.join(format!(".sigil-stage-{}", std::process::id()));
+    let backup = parent.join(format!(".sigil-previous-{}", std::process::id()));
+    anyhow::ensure!(
+        !backup.exists() && !backup.is_symlink(),
+        "previous build awaiting recovery"
+    );
+    fs::create_dir(&stage)?;
+    let result = (|| -> Result<()> {
+        write_build(root_dir, &src_dir, &stage, &files)?;
+        fs::write(stage.join(".sigil-build"), "sigil-dist-v1")?;
+        fs::rename(&out, &backup)?;
+        if let Err(error) = fs::rename(&stage, &out) {
+            fs::rename(&backup, &out)?;
+            return Err(error.into());
+        }
+        fs::remove_dir_all(&backup)?;
+        Ok(())
+    })();
+    if result.is_err() && stage.exists() {
+        fs::remove_dir_all(&stage)?;
+    }
+    result?;
+    println!("Build complete: {}", out.display());
+    Ok(())
+}
+
+fn write_build(
+    root_dir: &Path,
+    src_dir: &Path,
+    output_dir: &Path,
+    files: &[std::path::PathBuf],
+) -> Result<()> {
     // Copy and transform index.html
     let html_src = root_dir.join("index.html");
     if html_src.exists() {
         let html = fs::read_to_string(&html_src)?;
         let html = html
-            .replace("'/@runtime'", "'./runtime/runtime.js'")
-            .replace("'/@ui'", "'./runtime/ui.js'")
-            .replace("/src/main.tsx", "src/main.js");
+            .replace("/@runtime", "/runtime/runtime.js")
+            .replace("/@ui", "/runtime/ui.js")
+            .replace("/src/main.tsx", "/src/main.js");
         // Remove live reload script block
         let html = strip_sse_script(&html);
         fs::write(output_dir.join("index.html"), &html)?;
         println!("✅ Wrote index.html ({})", format_size(html.len()));
     }
-
-    // Compile all source files
-    let src_dir = root_dir.join("src");
-    if !src_dir.exists() {
-        return Err(anyhow::anyhow!("src/ directory not found in {}", root_dir.display()));
-    }
-
-    let mut files = Vec::new();
-    collect_source_files(&src_dir, &mut files)?;
 
     println!("📦 Compiling {} source files...", files.len());
 
@@ -43,8 +95,8 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
     let mut total_minified = 0;
     let mut file_stats: Vec<(String, usize, usize)> = Vec::new();
 
-    for src_file in &files {
-        let relative = src_file.strip_prefix(&src_dir)?;
+    for src_file in files {
+        let relative = src_file.strip_prefix(src_dir)?;
         let dest_path = output_dir.join("src").join(relative);
 
         if let Some(parent) = dest_path.parent() {
@@ -53,23 +105,8 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
 
         let source = fs::read_to_string(src_file)?;
         let original_size = source.len();
-        let is_tsx = src_file.extension().is_some_and(|e| e == "tsx");
-        let runtime_base = runtime_import_base(output_dir, &dest_path);
+        let compiled = compiler::transform_tsx_with_options_at_path(&source, relative, true)?.js;
 
-        let compiled = if is_tsx {
-            compiler::transform_tsx_with_options_at_path(&source, relative, true)?.js
-        } else {
-            // For non-TSX files, still apply basic minification
-            minify_js(&compiler::rewrite_local_imports(&source, relative))
-        };
-        
-        // Replace /@runtime and /@ui paths in compiled JS for production
-        let compiled = compiled
-            .replace("from '/@runtime'", &format!("from '{}/runtime.js'", runtime_base))
-            .replace("from '/@ui'", &format!("from '{}/ui.js'", runtime_base))
-            .replace("from \"/@runtime\"", &format!("from \"{}/runtime.js\"", runtime_base))
-            .replace("from \"/@ui\"", &format!("from \"{}/ui.js\"", runtime_base));
-        
         let minified_size = compiled.len();
 
         let js_path = {
@@ -78,10 +115,15 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
             p
         };
 
+        anyhow::ensure!(!js_path.exists(), "duplicate output {}", js_path.display());
         fs::write(&js_path, &compiled)?;
         let rel = js_path.strip_prefix(output_dir)?;
-        println!("  ✅ {} ({} → {})", rel.display(),
-            format_size(original_size), format_size(minified_size));
+        println!(
+            "  ✅ {} ({} → {})",
+            rel.display(),
+            format_size(original_size),
+            format_size(minified_size)
+        );
 
         total_original += original_size;
         total_minified += minified_size;
@@ -93,44 +135,15 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
     let runtime_dir = output_dir.join("runtime");
     fs::create_dir_all(&runtime_dir)?;
 
-    // Locate runtime files relative to the binary
-    let project_root = std::env::current_exe()
-        .ok()
-        .and_then(|p| {
-            let target = p.parent()?.parent()?.parent()?;
-            Some(target.to_path_buf())
-        });
-    
-    let runtime_src = project_root
-        .as_ref()
-        .map(|p| p.join("runtime/runtime.js"))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join("runtime/runtime.js"));
-    
-    let ui_src = project_root
-        .as_ref()
-        .map(|p| p.join("runtime/ui.js"))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join("runtime/ui.js"));
+    // Preserve licenses and JS syntax. Ship the same runtime as the standalone CLI.
+    for (file, content) in [("runtime.js", crate::RUNTIME_JS), ("ui.js", crate::UI_JS)] {
+        let output = content.replace("from '/@runtime';", "from './runtime.js';");
+        total_original += content.len();
+        total_minified += output.len();
+        fs::write(runtime_dir.join(file), output)?;
+    }
 
-    if runtime_src.exists() {
-        let content = fs::read_to_string(&runtime_src)?;
-        let minified = minify_js(&content);
-        total_original += content.len();
-        total_minified += minified.len();
-        fs::write(runtime_dir.join("runtime.js"), &minified)?;
-        println!("✅ Wrote runtime/runtime.js ({} → {})",
-            format_size(content.len()), format_size(minified.len()));
-    }
-    if ui_src.exists() {
-        let content = fs::read_to_string(&ui_src)?;
-        let minified = minify_js(&content);
-        total_original += content.len();
-        total_minified += minified.len();
-        fs::write(runtime_dir.join("ui.js"), &minified)?;
-        println!("✅ Wrote runtime/ui.js ({} → {})",
-            format_size(content.len()), format_size(minified.len()));
-    }
+    fs::write(runtime_dir.join("LICENSE"), include_str!("../LICENSE"))?;
 
     // Copy public directory if it exists (M4 fix)
     let public_dir = root_dir.join("public");
@@ -143,21 +156,26 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
     // Build summary
     let savings = if total_original > 0 {
         ((1.0 - total_minified as f64 / total_original as f64) * 100.0) as u32
-    } else { 0 };
+    } else {
+        0
+    };
 
     println!("\n📊 Build Summary:");
     println!("   Files: {} source + 2 runtime", file_stats.len());
-    println!("   Original: {} → Minified: {} ({}% reduction)",
-        format_size(total_original), format_size(total_minified), savings);
+    println!(
+        "   Original: {} → Minified: {} ({}% reduction)",
+        format_size(total_original),
+        format_size(total_minified),
+        savings
+    );
 
     // Top 3 largest files
-    file_stats.sort_by(|a, b| b.2.cmp(&a.2));
+    file_stats.sort_by_key(|a| std::cmp::Reverse(a.2));
     println!("   Largest:");
     for (name, _, min_size) in file_stats.iter().take(3) {
         println!("     {} ({})", name, format_size(*min_size));
     }
 
-    println!("\n🎉 Build complete! Output in: {}", output_dir.display());
     Ok(())
 }
 
@@ -169,24 +187,22 @@ fn format_size(bytes: usize) -> String {
     }
 }
 
-fn runtime_import_base(output_dir: &Path, source_path: &Path) -> String {
-    let parent = source_path.parent().unwrap_or(output_dir);
-    let relative_parent = parent.strip_prefix(output_dir).unwrap_or(parent);
-    let depth = relative_parent.components().count();
-    format!("{}runtime", "../".repeat(depth))
-}
-
 /// Recursively copy a directory (M4 fix helper)
-fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     use std::fs;
-    
+
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let ty = entry.file_type()?;
         let src_path = entry.path();
         let dst_path = dst.join(entry.file_name());
-        
+
+        anyhow::ensure!(
+            !ty.is_symlink() && !dst_path.exists(),
+            "invalid or conflicting asset {}",
+            src_path.display()
+        );
         if ty.is_dir() {
             copy_dir_all(&src_path, &dst_path)?;
         } else {
@@ -199,7 +215,7 @@ fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result
 
 /// Strip the SSE live reload script from HTML for production
 fn strip_sse_script(html: &str) -> String {
-    if let Some(start) = html.find("EventSource") {
+    if let Some(start) = html.find("/@reload") {
         if let Some(tag_start) = html[..start].rfind("<script") {
             if let Some(end) = html[tag_start..].find("</script>") {
                 let full_end = tag_start + end + 9;
@@ -212,160 +228,18 @@ fn strip_sse_script(html: &str) -> String {
     html.to_string()
 }
 
-/// Basic JavaScript minification: strip comments, reduce whitespace
-fn minify_js(code: &str) -> String {
-    let mut result = String::with_capacity(code.len());
-    let mut chars = code.chars().peekable();
-    let mut in_single_quote = false;
-    let mut in_double_quote = false;
-    let mut in_template = false;
-    let mut in_single_comment = false;
-    let mut in_block_comment = false;
-    let mut in_regex = false;
-    let mut last_was_newline = false;
-    let mut last_significant_char = ' ';
-
-    while let Some(c) = chars.next() {
-        // Skip newlines and excess whitespace
-        if c == '\n' || c == '\r' {
-            last_was_newline = true;
-            if in_single_comment {
-                in_single_comment = false;
-                result.push(' ');
-            }
-            continue;
-        }
-
-        if c == ' ' || c == '\t' {
-            if last_was_newline {
-                continue; // skip leading whitespace
-            }
-            if in_single_comment || in_block_comment {
-                continue;
-            }
-            // Collapse multiple spaces
-            if result.ends_with(' ') && !in_single_quote && !in_double_quote && !in_template && !in_regex {
-                continue;
-            }
-            result.push(c);
-            continue;
-        }
-
-        last_was_newline = false;
-
-        // Detect regex start: / should only start regex after certain chars
-        if c == '/' && !in_single_quote && !in_double_quote && !in_template && !in_block_comment && !in_single_comment && !in_regex {
-            // Check if this could be a regex (not division)
-            let could_be_regex = matches!(last_significant_char, '(' | ',' | '=' | ':' | '[' | '!' | '&' | '|' | '?' | '{' | ';' | '>' | '<' | '+' | '-' | '*' | '%' | '^' | '~' | '\n' | '\r' | ' ');
-            
-            if could_be_regex {
-                // Check for regex patterns
-                if chars.peek() == Some(&'/') {
-                    // Single-line comment
-                    chars.next();
-                    in_single_comment = true;
-                    continue;
-                }
-                if chars.peek() == Some(&'*') {
-                    // Block comment
-                    chars.next();
-                    in_block_comment = true;
-                    continue;
-                }
-                
-                // Could be a regex literal
-                in_regex = true;
-                result.push(c);
-                last_significant_char = c;
-                continue;
-            } else {
-                // Division operator, not a regex
-                result.push(c);
-                last_significant_char = c;
-                continue;
-            }
-        }
-
-        // Handle regex content
-        if in_regex {
-            result.push(c);
-            last_significant_char = c;
-            
-            if c == '/' {
-                // End of regex, check for flags
-                while let Some(&next) = chars.peek() {
-                    if next.is_ascii_alphabetic() {
-                        chars.next();
-                        result.push(next);
-                        last_significant_char = next;
-                    } else {
-                        break;
-                    }
-                }
-                in_regex = false;
-            } else if c == '\\' {
-                // Escape next character in regex
-                if let Some(escaped) = chars.next() {
-                    result.push(escaped);
-                    last_significant_char = escaped;
-                }
-            } else if c == '[' {
-                // Character class in regex - don't treat / as comment
-                while let Some(cc) = chars.next() {
-                    result.push(cc);
-                    last_significant_char = cc;
-                    if cc == ']' {
-                        break;
-                    }
-                    if cc == '\\' {
-                        if let Some(escaped) = chars.next() {
-                            result.push(escaped);
-                            last_significant_char = escaped;
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-
-        // End block comment
-        if c == '*' && in_block_comment && chars.peek() == Some(&'/') {
-            chars.next();
-            in_block_comment = false;
-            continue;
-        }
-
-        if in_block_comment {
-            continue;
-        }
-
-        // String tracking
-        if c == '\'' && !in_double_quote && !in_template && !in_regex {
-            in_single_quote = !in_single_quote;
-        }
-        if c == '"' && !in_single_quote && !in_template && !in_regex {
-            in_double_quote = !in_double_quote;
-        }
-        if c == '`' && !in_single_quote && !in_double_quote && !in_regex {
-            in_template = !in_template;
-        }
-
-        result.push(c);
-        last_significant_char = c;
-    }
-
-    // Remove trailing whitespace
-    result.trim().to_string()
-}
-
 fn collect_source_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        if entry.file_type()?.is_symlink() {
+            anyhow::bail!("symlink in sources");
+        } else if path.is_dir() {
             collect_source_files(&path, files)?;
         } else if let Some(ext) = path.extension() {
-            if ext == "tsx" || ext == "ts" {
+            if matches!(ext.to_str(), Some("tsx" | "ts" | "jsx" | "js"))
+                && !path.to_string_lossy().ends_with(".d.ts")
+            {
                 files.push(path);
             }
         }
@@ -376,41 +250,29 @@ fn collect_source_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
     #[test]
-    fn test_minify_strips_single_line_comment() {
-        let input = "const x = 1; // this is a comment\nconst y = 2;";
-        let output = minify_js(input);
-        assert!(!output.contains("// this is a comment"));
-        assert!(output.contains("const x = 1"));
-        assert!(output.contains("const y = 2"));
-    }
-
-    #[test]
-    fn test_minify_strips_block_comment() {
-        let input = "const x = 1;\n/* multi\nline\ncomment */\nconst y = 2;";
-        let output = minify_js(input);
-        assert!(!output.contains("comment"));
-        assert!(output.contains("const x = 1"));
-        assert!(output.contains("const y = 2"));
-    }
-
-    #[test]
-    fn test_minify_preserves_strings() {
-        let input = "const x = '// not a comment';\nconst y = 'hello';";
-        let output = minify_js(input);
-        assert!(output.contains("'// not a comment'"));
-    }
-
-    #[test]
-    fn test_minify_collapses_whitespace() {
-        let input = "const   x   =   1;\n\n\nconst   y   =   2;";
-        let output = minify_js(input);
-        assert!(output.contains("const x = 1"));
-        assert!(output.contains("const y = 2"));
-        // Should not have multiple consecutive spaces
-        assert!(!output.contains("  "));
+    fn failed_build_preserves_output_and_unrelated_directories() {
+        let root = std::env::temp_dir().join(format!("sigil-check-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let out = root.join("dist");
+        fs::create_dir(root.join("src")).unwrap();
+        let entry = root.join("src/main.ts");
+        fs::write(&entry, "const x:number=42;").unwrap();
+        build(&root, &out).unwrap();
+        let before = fs::read(out.join("src/main.js")).unwrap();
+        fs::write(&entry, "const {").unwrap();
+        assert!(build(&root, &out).is_err());
+        assert_eq!(fs::read(out.join("src/main.js")).unwrap(), before);
+        assert!(build(&root, &root).is_err());
+        let unrelated = root.join("assets");
+        fs::create_dir(&unrelated).unwrap();
+        fs::write(unrelated.join("keep"), "untouched").unwrap();
+        assert!(build(&root, &unrelated).is_err());
+        assert_eq!(
+            fs::read_to_string(unrelated.join("keep")).unwrap(),
+            "untouched"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -426,16 +288,8 @@ mod tests {
     }
 
     #[test]
-    fn test_runtime_import_base_for_nested_file() {
-        let output_dir = PathBuf::from("/tmp/dist");
-        let source_path = output_dir.join("src/features/view.js");
-        assert_eq!(runtime_import_base(&output_dir, &source_path), "../../runtime");
-    }
-
-    #[test]
-    fn test_runtime_import_base_for_top_level_file() {
-        let output_dir = PathBuf::from("/tmp/dist");
-        let source_path = output_dir.join("src/main.js");
-        assert_eq!(runtime_import_base(&output_dir, &source_path), "../runtime");
+    fn keep_application_event_streams() {
+        let html = "<script>new EventSource('/events')</script>";
+        assert_eq!(strip_sse_script(html), html);
     }
 }

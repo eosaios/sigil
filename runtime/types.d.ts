@@ -5,7 +5,7 @@
 // Include this file in your tsconfig.json "types" or reference it at the top of your entry file:
 // /// <reference path="./types.d.ts" />
 
-declare global {
+declare namespace Sigil {
     /**
      * Create a reactive signal.
      * @param initialValue - The initial value of the signal
@@ -16,7 +16,7 @@ declare global {
      * count.set(5);
      * ```
      */
-    function signal<T>(initialValue?: T): {
+    function signal<T>(initialValue: T): {
         get(): T;
         set(value: T): void;
     };
@@ -33,6 +33,7 @@ declare global {
      * ```
      */
     function computed<T>(getter: () => T): {
+        dispose(): void;
         get(): T;
     };
 
@@ -67,8 +68,8 @@ declare global {
      * ```
      */
     function defineComponent<P = Record<string, any>>(
-        componentFn: (props?: P) => () => HTMLElement
-    ): (props?: P) => HTMLElement;
+        componentFn: (props: P) => () => HTMLElement
+    ): (...args: {} extends P ? [props?: P] : [props: P]) => HTMLElement;
 
     /**
      * HyperScript function — create DOM elements or call components.
@@ -84,11 +85,11 @@ declare global {
     function h(
         tag: string | ((props: any) => HTMLElement),
         props?: Record<string, any> | null,
-        ...children: (string | number | HTMLElement | null | undefined)[]
+        ...children: any[]
     ): HTMLElement;
 
     /**
-     * Fragment component — wraps children without adding a DOM element.
+     * Fragment component — uses a span with display: contents.
      */
     function Fragment(props: { children?: any[] }): HTMLElement;
 
@@ -108,7 +109,7 @@ declare global {
      * Error boundary — wraps a component and catches runtime errors.
      */
     function errorBoundary<P = Record<string, any>>(
-        fn: (props?: P) => HTMLElement
+        fn: (props?: P) => HTMLElement, fallback?: (error: unknown) => HTMLElement
     ): (props?: P) => HTMLElement;
 
     /**
@@ -124,8 +125,9 @@ declare global {
      * ```
      */
     function createRouter(options?: { basePath?: string }): {
-        addRoute(path: string, component: (params?: Record<string, string>) => HTMLElement): ReturnType<typeof createRouter>;
-        navigate(path: string): void;
+        addRoute(path: string, component: (params: Record<string, string>) => HTMLElement | null): ReturnType<typeof createRouter>;
+        navigate(path: string, options?: { replace?: boolean }): void;
+        href(path: string): string;
         mount(container: HTMLElement): () => void;
     };
 
@@ -152,7 +154,8 @@ declare global {
      */
     function Link(props: {
         to: string;
-        onClick?: () => void;
+        target?: string;
+        onClick?: (event: MouseEvent) => void;
         style?: string | Record<string, string>;
         className?: string;
     }, ...children: any[]): HTMLElement;
@@ -277,18 +280,71 @@ declare global {
     function onUnmount(fn: () => void): void;
 }
 
+declare namespace Sigil {
+    interface Ref<T> { value: T; readonly _isRef: true }
+    function ref<T>(value: T): Ref<T>;
+    function unref<T>(value: Ref<T> | T): T;
+    function toRef<T,K extends keyof T>(obj: T, key: K): Ref<T[K]>;
+    function toRefs<T>(obj: T): { [K in keyof T]: Ref<T[K]> };
+    function memo<T>(fn: () => T): () => T;
+    function debounce<A extends unknown[],T>(fn: (...args: A) => T, delay?: number, immediate?: boolean): (...args: A) => T | undefined;
+    function throttle<A extends unknown[],T>(fn: (...args: A) => T, delay?: number): (...args: A) => T | undefined;
+    function deepClone<T>(value: T): T;
+    function deepEqual(a: unknown, b: unknown): boolean;
+    interface Emitter {
+        on(event: string, listener: (...args: any[]) => void): this;
+        off(event: string, listener?: (...args: any[]) => void): this;
+        once(event: string, listener: (...args: any[]) => void): this;
+        emit(event: string, ...args: unknown[]): this;
+    }
+    function createEventEmitter(): Emitter;
+    interface Rule { validate(value: any, data?: Record<string, unknown>): string | null | undefined }
+    interface Validator {
+        validate(data: Record<string, unknown>): { isValid: boolean; errors: Record<string,string> };
+        addRule(field: string, rule: Rule): this;
+    }
+    function createValidator(rules?: Record<string,Rule[]>): Validator;
+    const validators: {
+        required(message?: string): Rule;
+        email(message?: string): Rule;
+        pattern(regex: RegExp, message?: string): Rule;
+        minLength(min: number, message?: string): Rule;
+        maxLength(max: number, message?: string): Rule;
+    };
+    type Readable<T> = { get(): T };
+    type ResourceState<T> = { status: 'loading' } | { status: 'ready'; value: T } | { status: 'error'; error: unknown };
+    function resource<K,T>(source: () => K, load: (key: K, signal: AbortSignal) => Promise<T> | T):
+        Readable<ResourceState<T>> & { reload(): void; dispose(): void };
+    function unmount(node: Node): void;
+    function batch<T>(fn: () => T): T;
+    function nextTick(fn?: () => void): Promise<void>;
+    function watch<T>(source: Readable<T> | (() => T), fn: (value: T, previous?: T) => void, options?: { immediate?: boolean }): () => void;
+    const watchEffect: typeof effect;
+    function range(start: number, end?: number, step?: number): number[];
+    function clamp(value: number, min: number, max: number): number;
+    function uniqueId(prefix?: string): string;
+}
+
 // SigUI Components
-declare module '/@ui' {
+declare namespace SigUI {
     export interface ButtonProps {
+        type?: 'submit' | 'button' | 'reset';
+        id?: string;
+        'aria-label'?: string;
         variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'outline';
         size?: 'sm' | 'md' | 'lg';
         disabled?: boolean;
-        onClick?: () => void;
+        onClick?: (event: MouseEvent) => void;
         style?: string | Record<string, string>;
     }
     export function Button(props: ButtonProps, ...children: any[]): HTMLElement;
 
     export interface InputProps {
+        id?: string;
+        name?: string;
+        required?: boolean;
+        disabled?: boolean;
+        'aria-label'?: string;
         type?: string;
         value?: string;
         placeholder?: string;
@@ -299,6 +355,11 @@ declare module '/@ui' {
     export function Input(props: InputProps): HTMLElement;
 
     export interface TextareaProps {
+        id?: string;
+        name?: string;
+        required?: boolean;
+        disabled?: boolean;
+        'aria-label'?: string;
         value?: string;
         placeholder?: string;
         rows?: string | number;
@@ -437,7 +498,7 @@ declare module '/@ui' {
         onChange?: (index: number) => void;
         style?: string | Record<string, string>;
     }
-    export function Tabs(props: TabsProps): HTMLElement;
+    export function Tabs(props: TabsProps): HTMLElement | null;
 
     export interface TooltipProps {
         text?: string;
@@ -453,9 +514,14 @@ declare module '/@ui' {
         padding?: string;
         style?: string | Record<string, string>;
     }
-    export function Modal(props: ModalProps, ...children: any[]): HTMLElement;
+    export function Modal(props: ModalProps, ...children: any[]): HTMLElement | null;
 
     export interface SelectProps {
+        id?: string;
+        name?: string;
+        required?: boolean;
+        disabled?: boolean;
+        'aria-label'?: string;
         options?: Array<string | { label: string; value: string }>;
         value?: string;
         onChange?: (e: Event) => void;
@@ -465,6 +531,9 @@ declare module '/@ui' {
     export function Select(props: SelectProps): HTMLElement;
 
     export interface PaginationProps {
+        label?: string;
+        previousLabel?: string;
+        nextLabel?: string;
         page?: number;
         total?: number;
         maxVisible?: number;
@@ -608,16 +677,132 @@ declare module '/@ui' {
 
     export interface TreeNode {
         id: string;
+        key?: string;
         label: string;
         children?: TreeNode[];
         expanded?: boolean;
     }
     export interface TreeProps {
         nodes?: TreeNode[];
+        defaultExpandedKeys?: string[];
         onSelect?: (node: TreeNode) => void;
         style?: string | Record<string, string>;
     }
     export function Tree(props: TreeProps): HTMLElement;
 }
 
-export {};
+declare namespace SigUI {
+    interface DialogProps { title: string; closeLabel?: string; onClose: (event: Event) => void }
+    function Dialog(props: DialogProps, ...children: unknown[]): HTMLDialogElement;
+    function Drawer(props: DialogProps, ...children: unknown[]): HTMLDialogElement;
+    function Popover(props: { id: string; label: string }, ...children: unknown[]): HTMLElement;
+    function AppShell(props: { sidebar: HTMLElement }, ...children: unknown[]): HTMLElement;
+    function CodeBlock(props: { code: string }): HTMLElement;
+    function DataTable<T>(props: {
+        rows: readonly T[];
+        label: string;
+        rowKey: (row: T) => string | number;
+        columns: { title: string | HTMLElement; cell: (row: T) => string | number | HTMLElement }[];
+    }): HTMLElement;
+}
+
+declare namespace JSX {
+    type Element = HTMLElement;
+    interface IntrinsicAttributes { key?: number | string }
+    type IntrinsicElements = { [K in keyof HTMLElementTagNameMap]?: Record<string, unknown> };
+}
+
+declare module '*/@runtime' { export = Sigil }
+declare module '*/@ui' { export = SigUI }
+
+// Auto-import names. Use an explicit alias for Text to avoid the DOM constructor.
+
+declare const signal: typeof Sigil.signal;
+declare const computed: typeof Sigil.computed;
+declare const effect: typeof Sigil.effect;
+declare const defineComponent: typeof Sigil.defineComponent;
+declare const h: typeof Sigil.h;
+declare const Fragment: typeof Sigil.Fragment;
+declare const reactiveTemplate: typeof Sigil.reactiveTemplate;
+declare const errorBoundary: typeof Sigil.errorBoundary;
+declare const createRouter: typeof Sigil.createRouter;
+declare const useParams: typeof Sigil.useParams;
+declare const useQuery: typeof Sigil.useQuery;
+declare const Link: typeof Sigil.Link;
+declare const Navigate: typeof Sigil.Navigate;
+declare const createI18n: typeof Sigil.createI18n;
+declare const useTranslation: typeof Sigil.useTranslation;
+declare const Translate: typeof Sigil.Translate;
+declare const createStyleSheet: typeof Sigil.createStyleSheet;
+declare const withScope: typeof Sigil.withScope;
+declare const cssScoped: typeof Sigil.cssScoped;
+declare const keyframes: typeof Sigil.keyframes;
+declare const onMount: typeof Sigil.onMount;
+declare const onUnmount: typeof Sigil.onUnmount;
+declare const resource: typeof Sigil.resource;
+declare const unmount: typeof Sigil.unmount;
+declare const batch: typeof Sigil.batch;
+declare const nextTick: typeof Sigil.nextTick;
+declare const watch: typeof Sigil.watch;
+declare const watchEffect: typeof Sigil.watchEffect;
+declare const range: typeof Sigil.range;
+declare const clamp: typeof Sigil.clamp;
+declare const uniqueId: typeof Sigil.uniqueId;
+declare const Button: typeof SigUI.Button;
+declare const Input: typeof SigUI.Input;
+declare const Textarea: typeof SigUI.Textarea;
+declare const Card: typeof SigUI.Card;
+declare const Badge: typeof SigUI.Badge;
+declare const Avatar: typeof SigUI.Avatar;
+declare const Stat: typeof SigUI.Stat;
+declare const Flex: typeof SigUI.Flex;
+declare const Grid: typeof SigUI.Grid;
+declare const Container: typeof SigUI.Container;
+declare const Stack: typeof SigUI.Stack;
+declare const Heading: typeof SigUI.Heading;
+declare const Checkbox: typeof SigUI.Checkbox;
+declare const Divider: typeof SigUI.Divider;
+declare const EmptyState: typeof SigUI.EmptyState;
+declare const SearchInput: typeof SigUI.SearchInput;
+declare const Table: typeof SigUI.Table;
+declare const TableHeader: typeof SigUI.TableHeader;
+declare const TableBody: typeof SigUI.TableBody;
+declare const TableRow: typeof SigUI.TableRow;
+declare const Separator: typeof SigUI.Separator;
+declare const Tabs: typeof SigUI.Tabs;
+declare const Tooltip: typeof SigUI.Tooltip;
+declare const Modal: typeof SigUI.Modal;
+declare const Select: typeof SigUI.Select;
+declare const Pagination: typeof SigUI.Pagination;
+declare const showToast: typeof SigUI.showToast;
+declare const Alert: typeof SigUI.Alert;
+declare const Progress: typeof SigUI.Progress;
+declare const Skeleton: typeof SigUI.Skeleton;
+declare const Dropdown: typeof SigUI.Dropdown;
+declare const Accordion: typeof SigUI.Accordion;
+declare const Breadcrumbs: typeof SigUI.Breadcrumbs;
+declare const Steps: typeof SigUI.Steps;
+declare const Timeline: typeof SigUI.Timeline;
+declare const VirtualList: typeof SigUI.VirtualList;
+declare const AutoComplete: typeof SigUI.AutoComplete;
+declare const ColorPicker: typeof SigUI.ColorPicker;
+declare const Rating: typeof SigUI.Rating;
+declare const Tree: typeof SigUI.Tree;
+declare const Dialog: typeof SigUI.Dialog;
+declare const Drawer: typeof SigUI.Drawer;
+declare const Popover: typeof SigUI.Popover;
+declare const AppShell: typeof SigUI.AppShell;
+declare const CodeBlock: typeof SigUI.CodeBlock;
+declare const DataTable: typeof SigUI.DataTable;
+declare const ref: typeof Sigil.ref;
+declare const unref: typeof Sigil.unref;
+declare const toRef: typeof Sigil.toRef;
+declare const toRefs: typeof Sigil.toRefs;
+declare const memo: typeof Sigil.memo;
+declare const debounce: typeof Sigil.debounce;
+declare const throttle: typeof Sigil.throttle;
+declare const deepClone: typeof Sigil.deepClone;
+declare const deepEqual: typeof Sigil.deepEqual;
+declare const createEventEmitter: typeof Sigil.createEventEmitter;
+declare const createValidator: typeof Sigil.createValidator;
+declare const validators: typeof Sigil.validators;

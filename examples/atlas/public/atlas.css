@@ -1,0 +1,46 @@
+/* Application overrides. The framework has no knowledge of this palette. */
+:root:not([data-sigil-theme=dark]) {
+  --sigil-colors-gray-50: #f4f6f3;
+  --sigil-colors-gray-100: #e4efe9;
+  --sigil-colors-gray-200: #d8e1de;
+  --sigil-colors-gray-300: #7c8e89;
+  --sigil-colors-gray-900: #152f2b;
+  --sigil-colors-gray-600: #42615b;
+  --sigil-colors-primary: #126556;
+  --sigil-colors-primary-hover: #084d42;
+}
+:root[data-sigil-theme=dark] { --sigil-colors-primary:#8bddbc; --sigil-colors-primary-hover:#a3efd1 }
+:root { --sigil-radii-md: 9px; --sigil-sidebar: 14rem }
+body { font-size:15px }
+.brand { font:bold 24px Georgia,serif; margin:10px 0 36px; display:flex; align-items:center; gap:10px }
+.mark { background:var(--sigil-colors-primary); display:inline-block; height:28px; width:28px; border-radius:100% 0 100% 0; transform:rotate(-12deg) }
+.sections { display:grid; gap:4px; margin-bottom:2rem }
+.sections a { text-decoration:none; color:inherit; padding:.65rem; font-weight:550; border-radius:8px }
+.sections a span { margin-right:.75rem; font:12px monospace }
+.sections a:hover, .sections a[aria-current] { background:var(--sigil-colors-gray-100); color:var(--sigil-colors-primary) }
+h1 { font: bold clamp(2rem,4vw,2.8rem) Georgia,serif; letter-spacing:-.035em }
+.eyebrow { text-transform:uppercase; font:bold 12px monospace; letter-spacing:2px; color:var(--sigil-colors-gray-600); margin-bottom:.5rem }
+.bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:space-between }
+.actions { display:flex; flex-wrap:wrap; gap:8px }
+.flow { display:grid; gap:1.25rem; min-width:0; grid-template-columns:minmax(0,1fr) }
+.surface { border:1px solid var(--sigil-colors-gray-200); border-radius:14px; background:var(--sigil-colors-white,white); padding:1rem }
+.filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(9rem,25%); gap:1rem }
+.filters label { display:grid; gap:6px; font-weight:550 }
+.sigil-data td { white-space:nowrap }
+.sigil-data tr:hover td { background:var(--sigil-colors-gray-50) }
+.sigil-data input { width:17px; height:17px; accent-color:var(--sigil-colors-primary) }
+.specimen { background:none; font-weight:600; text-align:left; color:var(--sigil-colors-primary); padding:4px 0 }
+.tag { display:inline-block; font-size:13px; padding:3px 10px; border-radius:18px; background:var(--sigil-colors-gray-100) }
+summary { cursor:pointer }
+@media(max-width:760px) {
+  .sections { display:flex; flex-wrap:wrap; margin:0 }
+  .brand { margin:0 0 .5rem }
+  .sections a span { display:none }
+  .sections a { padding:.4rem }
+  aside .sigil-tree { display:none }
+  .filters { grid-template-columns:1fr }
+  .surface { padding:.75rem }
+  .sigil-data :is(td,th) { padding:.75rem .3rem; font-size:.84rem }
+  .sigil-data .tag { padding:3px 6px }
+  .sections { gap:0 }
+}

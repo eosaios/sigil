@@ -16,13 +16,13 @@ export const GuidePage = defineComponent(() => {
             h('p', { style: 'font-size: 15px; color: #4b5563; margin: 0 0 12px 0;' },
                 'Sigil 使用 Rust 构建，通过 Cargo 安装：'
             ),
-            h(CodeBlock, { lang: 'bash', code: 'cargo install --path /path/to/sigil' }),
+            h(CodeBlock, { lang: 'bash', code: 'cargo install --locked --path /path/to/sigil' }),
 
             h('h2', { style: 'font-size: 22px; font-weight: 600; color: #111827; margin: 32px 0 16px 0;' }, '2. 创建项目'),
             h('p', { style: 'font-size: 15px; color: #4b5563; margin: 0 0 12px 0;' },
                 '创建项目目录并编写你的第一个组件：'
             ),
-            h(CodeBlock, { lang: 'bash', code: 'mkdir my-app && cd my-app\nmkdir src' }),
+            h(CodeBlock, { lang: 'bash', code: 'sig new my-app && cd my-app' }),
 
             h('h2', { style: 'font-size: 22px; font-weight: 600; color: #111827; margin: 32px 0 16px 0;' }, '3. 编写代码'),
             h('p', { style: 'font-size: 15px; color: #4b5563; margin: 0 0 12px 0;' },

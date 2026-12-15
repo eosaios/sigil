@@ -1,0 +1,59 @@
+# Sigil quick reference for agents
+
+Start with `sig new` and keep one mount per entry. Read [types](../runtime/types.d.ts) for signatures and [Field Atlas](../examples/atlas/src/main.tsx) for a complete app. Use native elements for ordinary markup. Keep business behavior, labels, roles and theme overrides in the application.
+
+## State, work and lifetime
+
+| API | Contract |
+| --- | --- |
+| `signal(value)` | Read with `.get()`, write with `.set(next)`. Equality uses `Object.is`. Replace collections after edits. |
+| `computed(getter)` | Eager, synchronous, read-only derivation. Keep the getter pure. A failed computation throws on read and retries when its dependencies change. |
+| `effect(fn)` | Runs immediately. Later writes coalesce in a microtask. Register cleanup with the argument or return a cleanup function. Returns a disposer. |
+| `batch(fn)`, `await nextTick()` | Batch related writes and flush effects on exit. Wait a tick before inspecting ordinary async patches. |
+| `watch(source, callback, { immediate })` | Observe a signal or getter. By default skip the initial callback. Callback reads do not add dependencies. |
+| `defineComponent(setup)` | Setup returns a synchronous function that renders one HTMLElement. `onMount` runs after the first render, potentially before document insertion. Register `onUnmount` in setup. |
+| `unmount(root)` | Immediately disposes bindings and removes the node. Ordinary removal under document.body is observed asynchronously. Explicitly unmount detached roots. Disposed nodes must be recreated. |
+| `errorBoundary(View, fallback?)` | Wrap a component factory to handle synchronous setup and render failures. The fallback maps an error to an element. Handle events and async failures separately. |
+| `resource(source, load)` | Load receives a key and AbortSignal. `.get()` returns loading, ready with value, or error with error. `.reload()` retries. `.dispose()` aborts. Superseded results cannot overwrite newer results. |
+
+Create shared signals outside the route. Create effects, resources and computed values inside setup to release them automatically. Outside setup, keep the disposer returned by `effect` or call `.dispose()` on the derived value or resource. A render function may run many times. Keep timers and network requests out of it.
+
+```tsx
+const Search = defineComponent(() => {
+    const query = signal('');
+    const hits = resource(query.get, async (q, signal) => {
+        const response = await fetch('/search?q=' + encodeURIComponent(q), { signal });
+        if (!response.ok) throw Error('Search unavailable');
+        return response.text();
+    });
+    return () => {
+        const result = hits.get();
+        return <section>
+            <label>Search<Input value={query.get()}
+                onInput={e => query.set((e.target as HTMLInputElement).value)} /></label>
+            {result.status === 'ready' ? <p>{result.value}</p> :
+             result.status === 'loading' ? <p role="status">Loading</p> :
+             <Button onClick={hits.reload}>Retry</Button>}
+        </section>;
+    };
+});
+```
+
+The sample assumes an application-provided text endpoint. Validate structured responses before using them. Render untrusted content as text or `<CodeBlock code={text} />`. Tag names, CSS, prop names and URL policy must come from trusted code. Do not spread arbitrary input onto elements. Sigil rejects string event handlers, srcdoc and selected active URL schemes. It does not sanitize arbitrary HTML, CSS, Markdown or navigation targets.
+
+## Routing and UI
+
+- `createRouter({ basePath: '/app' }).addRoute('/items/:id', params => …).addRoute('*', …)` matches in registration order. Mount with `const stop = router.mount(outlet)` and call `stop()` on teardown. One active router drives `Link`, `Navigate`, `useQuery()` and `useParams()`. Use `router.navigate('/items/2?q=a', { replace: true })` for replacement. Restrict destinations to internal paths. A router prefix does not relocate static assets.
+- `AppShell` takes a sidebar element and main children. `Tree` uses nested disclosures and leaf buttons. Supply `nodes` with stable `id`, `label` and optional `children`, plus `onSelect`. It uses native Tab/Enter behavior rather than an ARIA treeview.
+- `DataTable` takes `label`, `rows`, `rowKey` and `columns` with `title` and `cell(row)`. Keep selection in application state. `Pagination` takes a one-based `page` and a `total` measured in pages. `VirtualList` assumes uniform pixel `itemHeight` and `height`. Use pagination for variable-height or accessibility-sensitive results.
+- `Input`, `Select` and `Checkbox` take controlled values and native events. Label each field. `Button` defaults to `type="button"`. Use `type="submit"` for form submission.
+- Conditionally render `Dialog` or `Drawer` with `title` and `onClose`. Clear the controlling signal in `onClose`. Use `Popover` with a unique `id` and trigger `label`. These components require native dialog and popover support. Do not nest interactive controls inside the trigger.
+- Set `document.documentElement.dataset.sigilTheme` to `dark` or `light`. Override CSS variables on the root or a subtree. Examples include `--sigil-colors-primary`, `--sigil-colors-gray-900`, `--sigil-radii-md`, `--sigil-spacing-4` and `--sigil-sidebar`. Check both contrast and focus after changing tokens. Legacy controls still include inline styles and a shared global reset.
+
+## Upgrading a 0.1.0 checkout
+
+1. Pin a commit, use its `Cargo.lock` with `--locked` and rebuild the binary whenever runtime sources change. The compatible tested pair is swc_core 0.87.28 and serde 1.0.204. Keep the serde pin while using this SWC line.
+2. Refresh `sigil.d.ts` from `runtime/types.d.ts`. Use `jsx: "preserve"`, bundler module resolution and strict type checking. Sigil injects referenced globals in TS/TSX. Explicit imports from `/@runtime` and `/@ui` work too. Import `Text as Label` explicitly to avoid the DOM Text constructor in TypeScript. Native JSX props remain permissive.
+3. Use relative files inside `src/`. Literal imports, re-exports and dynamic imports target sibling JS modules. Avoid duplicate basenames, directory aliases and bare npm imports. No automatic chunk optimization or dependency bundling is provided. Move static assets to `public/` and use root-relative URLs.
+4. Use an empty destination on the first build. Subsequent builds replace only directories marked `.sigil-build`. The debug server includes inline maps. Production keeps runtime license headers and omits embedded application sources. Configure the static host for route fallback.
+5. JSX and `h(Component, props, ...children)` supply both `props.children` as an array and variadic children. A Fragment wraps content in a `span` with `display: contents`. Use native table structure. Do not cache a disposed component node for reuse.

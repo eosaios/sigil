@@ -2,26 +2,112 @@
 // SPDX-License-Identifier: MIT
 
 use anyhow::Result;
-use std::path::{Component, Path, PathBuf};
-use swc_core::common::{sync::Lrc, FileName, SourceMap, Mark, Globals, GLOBALS};
-use swc_core::common::errors::{Handler, Emitter, DiagnosticBuilder, HANDLER};
-use swc_core::ecma::ast::{Program, Callee, Expr, JSXElementName};
+use std::{collections::BTreeSet, path::Path};
+use swc_core::common::errors::{DiagnosticBuilder, Emitter, Handler, HANDLER};
+use swc_core::common::{sync::Lrc, FileName, Globals, Mark, SourceMap, GLOBALS};
+use swc_core::ecma::ast::*;
 use swc_core::ecma::codegen::text_writer::JsWriter;
 use swc_core::ecma::parser::{lexer::Lexer, Parser, StringInput, Syntax, TsConfig};
 use swc_core::ecma::transforms::base::resolver;
-use swc_core::ecma::visit::{Visit, VisitWith, FoldWith};
+use swc_core::ecma::visit::{FoldWith, VisitMut, VisitMutWith};
 
 use crate::visitor::JsxVisitor;
 
 /// Known UI component names exported from /@ui
 const ALL_UI_COMPONENTS: &[&str] = &[
-    "Button", "Input", "Textarea", "Card", "Badge", "Avatar", "Stat", "Flex", "Grid",
-    "Container", "Stack", "Heading", "Text", "Checkbox", "Divider",
-    "EmptyState", "SearchInput", "Table", "TableHeader", "TableBody",
-    "TableRow", "Separator", "Tabs", "Tooltip", "Modal", "Select", "Pagination",
-    "showToast", "Alert", "Progress", "Skeleton", "Dropdown", "Accordion",
-    "Breadcrumbs", "Steps", "Timeline", "VirtualList", "AutoComplete",
-    "ColorPicker", "Rating", "Tree",
+    "Button",
+    "Input",
+    "Textarea",
+    "Card",
+    "Badge",
+    "Avatar",
+    "Stat",
+    "Flex",
+    "Grid",
+    "Container",
+    "Stack",
+    "Heading",
+    "Text",
+    "Checkbox",
+    "Divider",
+    "EmptyState",
+    "SearchInput",
+    "Table",
+    "TableHeader",
+    "TableBody",
+    "TableRow",
+    "Separator",
+    "Tabs",
+    "Tooltip",
+    "Modal",
+    "Select",
+    "Pagination",
+    "showToast",
+    "Alert",
+    "Progress",
+    "Skeleton",
+    "Dropdown",
+    "Accordion",
+    "Breadcrumbs",
+    "Steps",
+    "Timeline",
+    "VirtualList",
+    "AutoComplete",
+    "ColorPicker",
+    "Rating",
+    "Tree",
+    "Dialog",
+    "Drawer",
+    "Popover",
+    "DataTable",
+    "CodeBlock",
+    "AppShell",
+];
+
+const RUNTIME: &[&str] = &[
+    "signal",
+    "computed",
+    "effect",
+    "h",
+    "defineComponent",
+    "reactiveTemplate",
+    "Fragment",
+    "errorBoundary",
+    "createRouter",
+    "Link",
+    "Navigate",
+    "useParams",
+    "useQuery",
+    "createI18n",
+    "useTranslation",
+    "Translate",
+    "createStyleSheet",
+    "withScope",
+    "cssScoped",
+    "keyframes",
+    "onMount",
+    "onUnmount",
+    "batch",
+    "watch",
+    "watchEffect",
+    "ref",
+    "unref",
+    "toRef",
+    "toRefs",
+    "memo",
+    "debounce",
+    "throttle",
+    "deepClone",
+    "deepEqual",
+    "nextTick",
+    "clamp",
+    "range",
+    "uniqueId",
+    "createEventEmitter",
+    "createValidator",
+    "validators",
+    "resource",
+    "unmount",
 ];
 
 struct ErrorCapturer {
@@ -31,7 +117,10 @@ struct ErrorCapturer {
 
 impl ErrorCapturer {
     fn new(cm: Lrc<SourceMap>) -> Self {
-        Self { errors: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())), cm }
+        Self {
+            errors: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            cm,
+        }
     }
 }
 
@@ -41,9 +130,19 @@ impl Emitter for ErrorCapturer {
         let mut lock = self.errors.lock().unwrap_or_else(|e| e.into_inner());
         let message = if let Some(span) = db.span.primary_span() {
             let loc = self.cm.lookup_char_pos(span.lo());
-            format!("[{}:{}:{}] {}", loc.file.name, loc.line, loc.col_display + 1, db.message[0].0)
+            format!(
+                "[{}:{}:{}] {}",
+                loc.file.name,
+                loc.line,
+                loc.col_display + 1,
+                db.message[0].0
+            )
         } else {
-            db.message.iter().map(|m| m.0.to_string()).collect::<Vec<_>>().join(" ")
+            db.message
+                .iter()
+                .map(|m| m.0.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         lock.push(message);
     }
@@ -71,7 +170,11 @@ pub fn transform_tsx_with_options(source: &str, minify: bool) -> Result<CompileR
     transform_tsx_with_options_at_path(source, Path::new("main.tsx"), minify)
 }
 
-pub fn transform_tsx_with_options_at_path(source: &str, module_path: &Path, minify: bool) -> Result<CompileResult> {
+pub fn transform_tsx_with_options_at_path(
+    source: &str,
+    module_path: &Path,
+    minify: bool,
+) -> Result<CompileResult> {
     let cm: Lrc<SourceMap> = Default::default();
     let globals = Globals::new();
     let error_capturer = ErrorCapturer::new(cm.clone());
@@ -80,26 +183,34 @@ pub fn transform_tsx_with_options_at_path(source: &str, module_path: &Path, mini
     let source = source.to_string();
     let module_path = module_path.to_path_buf();
 
-    GLOBALS.set(&globals, || {
-        HANDLER.set(&handler, || do_transform(&cm, &source, &module_path, minify))
-    })
-    .and_then(|output| {
-        let errors = error_buf.lock().unwrap();
-        if !errors.is_empty() {
-            let msg = errors.join("\n");
-            return Err(anyhow::anyhow!("Compilation failed:\n{}", msg));
-        }
-        Ok(output)
-    })
+    GLOBALS
+        .set(&globals, || {
+            HANDLER.set(&handler, || {
+                do_transform(&cm, &source, &module_path, minify)
+            })
+        })
+        .and_then(|output| {
+            let errors = error_buf.lock().unwrap();
+            if !errors.is_empty() {
+                let msg = errors.join("\n");
+                return Err(anyhow::anyhow!("Compilation failed:\n{}", msg));
+            }
+            Ok(output)
+        })
 }
 
-fn do_transform(cm: &Lrc<SourceMap>, source: &str, module_path: &Path, minify: bool) -> Result<CompileResult> {
-    let fm = cm.new_source_file(FileName::Custom("input.tsx".into()), source.into());
+fn do_transform(
+    cm: &Lrc<SourceMap>,
+    source: &str,
+    module_path: &Path,
+    minify: bool,
+) -> Result<CompileResult> {
+    let fm = cm.new_source_file(FileName::Real(module_path.to_owned()), source.into());
 
     // 1. Parse TSX
     let lexer = Lexer::new(
         Syntax::Typescript(TsConfig {
-            tsx: true,
+            tsx: !module_path.extension().is_some_and(|e| e == "ts"),
             ..Default::default()
         }),
         Default::default(),
@@ -107,29 +218,64 @@ fn do_transform(cm: &Lrc<SourceMap>, source: &str, module_path: &Path, minify: b
         None,
     );
     let mut parser = Parser::new_from(lexer);
-    let mut module = parser
-        .parse_module()
-        .map_err(|e| anyhow::anyhow!("{:?}", e))?;
-
-    // 2. Pre-scan: collect used UI component names at AST level
-    let used_ui = scan_ui_components(&module);
+    let parsed = parser.parse_module();
+    for error in parser.take_errors() {
+        HANDLER.with(|h| error.into_diagnostic(h).emit());
+    }
+    let mut module = parsed.map_err(|error| {
+        use swc_core::common::Spanned;
+        let loc = cm.lookup_char_pos(error.span().lo);
+        anyhow::anyhow!(
+            "{}:{}:{}: {}",
+            module_path.display(),
+            loc.line,
+            loc.col_display + 1,
+            error.kind().msg()
+        )
+    })?;
+    // Lower before resolution so JSX-only imports and generated h/Fragment are visible.
+    module = module.fold_with(&mut JsxVisitor::new());
 
     // 3. Scope analysis
     let unresolved_mark = Mark::new();
     let top_level_mark = Mark::new();
-    module = module.fold_with(&mut resolver(unresolved_mark, top_level_mark, false));
+    module = module.fold_with(&mut resolver(unresolved_mark, top_level_mark, true));
 
     // 4. Strip TypeScript types
     let mut program = Program::Module(module);
-    program = program.fold_with(&mut swc_core::ecma::transforms::typescript::strip(top_level_mark));
+    program = program.fold_with(&mut swc_core::ecma::transforms::typescript::strip(
+        top_level_mark,
+    ));
     let mut module = match program {
         Program::Module(m) => m,
         _ => unreachable!(),
     };
 
-    // 5. AST transformation (JSX -> h())
-    let mut visitor = JsxVisitor::new();
-    module = module.fold_with(&mut visitor);
+    let mut imports = Imports {
+        unresolved: unresolved_mark,
+        names: BTreeSet::new(),
+        runtime_base: if minify {
+            format!("{}runtime/", "../".repeat(module_path.components().count()))
+        } else {
+            "/@".into()
+        },
+    };
+    module.visit_mut_with(&mut imports);
+    let mut prefix = String::new();
+    for (file, api) in [("runtime", RUNTIME), ("ui", ALL_UI_COMPONENTS)] {
+        let used: Vec<_> = api
+            .iter()
+            .copied()
+            .filter(|name| imports.names.contains(*name))
+            .collect();
+        if !used.is_empty() {
+            prefix.push_str(&format!(
+                "import {{ {} }} from '{}';\n",
+                used.join(", "),
+                imports.framework(file)
+            ));
+        }
+    }
 
     // 6. Code generation with source map
     let mut buf = vec![];
@@ -146,224 +292,111 @@ fn do_transform(cm: &Lrc<SourceMap>, source: &str, module_path: &Path, minify: b
             .map_err(|e| anyhow::anyhow!("{:?}", e))?;
     }
 
-    // 7. Rewrite relative imports to /src/ paths
-    let generated = String::from_utf8(buf)?;
-    let rewritten = rewrite_local_imports(&generated, module_path);
-
-    // 8. Build inline source map using SWC's generated mappings
-    let source_map_json = build_source_map_with_mappings(source, source_map_buf);
-
-    // 9. Inject only used UI imports
-    let ui_import = if used_ui.is_empty() {
-        String::new()
+    let mut js = format!("{prefix}{}", String::from_utf8(buf)?);
+    let source_map = if minify {
+        None
     } else {
-        format!("import {{ {} }} from '/@ui';\n", used_ui.join(", "))
+        use base64::Engine;
+        let name = module_path.to_string_lossy();
+        let mut map = sourcemap::SourceMapBuilder::new(None);
+        let id = map.add_source(&name);
+        map.set_source_contents(id, Some(source));
+        let offset = prefix.lines().count() as u32;
+        for (pos, dest) in source_map_buf {
+            if pos.0 == 0 || pos.0 as usize > source.len() + 1 {
+                continue;
+            }
+            let loc = cm.lookup_char_pos(pos);
+            let start = loc.file.get_line(loc.line - 1);
+            let col = start.map_or(0, |line| {
+                line.chars()
+                    .take(loc.col.0)
+                    .map(char::len_utf16)
+                    .sum::<usize>()
+            });
+            map.add(
+                dest.line + offset,
+                dest.col,
+                (loc.line - 1) as u32,
+                col as u32,
+                Some(&name),
+                None,
+                false,
+            );
+        }
+        let mut bytes = Vec::new();
+        map.into_sourcemap().to_writer(&mut bytes)?;
+        let comment = format!(
+            "//# sourceMappingURL=data:application/json;base64,{}\n",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
+        js.push_str(&comment);
+        Some(comment)
     };
-
-    let mut final_code = format!(
-        "import {{ signal, computed, effect, h, defineComponent, reactiveTemplate, Fragment, errorBoundary, createRouter, Link, Navigate, useParams, useQuery, createI18n, useTranslation, Translate, createStyleSheet, withScope, cssScoped, keyframes, onMount, onUnmount, batch, watch, watchEffect, ref, unref, toRef, toRefs, memo, debounce, throttle, deepClone, deepEqual, nextTick, clamp, range, uniqueId, createEventEmitter, createValidator, validators }} from '/@runtime';\n{}{}",
-        ui_import,
-        rewritten
-    );
-
-    final_code.push_str(&source_map_json);
-
-    Ok(CompileResult { js: final_code, source_map: Some(source_map_json) })
+    Ok(CompileResult { js, source_map })
 }
 
-/// Scan AST for UI component usage using visitor pattern
-fn scan_ui_components(module: &swc_core::ecma::ast::Module) -> Vec<&'static str> {
-    let mut visitor = UiComponentVisitor::new();
-    module.visit_with(&mut visitor);
-    visitor.used.dedup();
-    // Convert to static str references
-    visitor.used.iter()
-        .filter_map(|s| ALL_UI_COMPONENTS.iter().find(|&&c| c == s.as_str()).copied())
-        .collect()
+struct Imports {
+    unresolved: Mark,
+    names: BTreeSet<String>,
+    runtime_base: String,
 }
 
-struct UiComponentVisitor {
-    used: Vec<String>,
-}
-
-impl UiComponentVisitor {
-    fn new() -> Self {
-        Self { used: Vec::new() }
+impl Imports {
+    fn framework(&self, file: &str) -> String {
+        let ext = if self.runtime_base == "/@" { "" } else { ".js" };
+        format!("{}{file}{ext}", self.runtime_base)
     }
+    fn rewrite(&self, src: &mut Str) {
+        let raw = src.value.as_ref();
+        let path = match raw {
+            "/@runtime" | "/@ui" => self.framework(&raw[2..]),
+            _ if raw.starts_with("./") || raw.starts_with("../") => {
+                let path = Path::new(raw);
+                match path.extension().and_then(|x| x.to_str()) {
+                    Some("ts" | "tsx" | "jsx") => {
+                        path.with_extension("js").to_string_lossy().into_owned()
+                    }
+                    None => format!("{raw}.js"),
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        src.value = path.into();
+        src.raw = None;
+    }
+}
 
-    fn maybe_add(&mut self, name: &str) {
-        if ALL_UI_COMPONENTS.contains(&name) && !self.used.contains(&name.to_string()) {
-            self.used.push(name.to_string());
+impl VisitMut for Imports {
+    fn visit_mut_ident(&mut self, id: &mut Ident) {
+        if id.span.ctxt.has_mark(self.unresolved) {
+            self.names.insert(id.sym.to_string());
         }
     }
-}
-
-impl Visit for UiComponentVisitor {
-    fn visit_jsx_element(&mut self, el: &swc_core::ecma::ast::JSXElement) {
-        // Check JSX element name (e.g., <Button>)
-        if let JSXElementName::Ident(ident) = &el.opening.name {
-            self.maybe_add(ident.sym.as_ref());
-        } else if let JSXElementName::JSXMemberExpr(member) = &el.opening.name {
-            self.maybe_add(member.prop.sym.as_ref());
-        }
-        // Recurse into children
-        el.visit_children_with(self);
+    fn visit_mut_import_decl(&mut self, n: &mut ImportDecl) {
+        self.rewrite(&mut n.src);
     }
-
-    fn visit_call_expr(&mut self, call: &swc_core::ecma::ast::CallExpr) {
-        // Check call expression (e.g., Button(...), showToast(...))
-        if let Callee::Expr(callee) = &call.callee {
-            if let Expr::Ident(ident) = callee.as_ref() {
-                self.maybe_add(ident.sym.as_ref());
+    fn visit_mut_named_export(&mut self, n: &mut NamedExport) {
+        if let Some(src) = &mut n.src {
+            self.rewrite(src);
+        } else {
+            n.visit_mut_children_with(self);
+        }
+    }
+    fn visit_mut_export_all(&mut self, n: &mut ExportAll) {
+        self.rewrite(&mut n.src);
+    }
+    fn visit_mut_call_expr(&mut self, n: &mut CallExpr) {
+        if matches!(n.callee, Callee::Import(_)) {
+            if let Some(arg) = n.args.first_mut() {
+                if let Expr::Lit(Lit::Str(src)) = &mut *arg.expr {
+                    self.rewrite(src);
+                }
             }
         }
-        // Recurse into args
-        call.visit_children_with(self);
+        n.visit_mut_children_with(self);
     }
-}
-
-fn normalize_module_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => normalized.push(part),
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
-        }
-    }
-    normalized
-}
-
-fn resolve_src_import(module_path: &Path, import_path: &str) -> String {
-    let clean = import_path
-        .strip_suffix(".tsx")
-        .or_else(|| import_path.strip_suffix(".ts"))
-        .or_else(|| import_path.strip_suffix(".jsx"))
-        .or_else(|| import_path.strip_suffix(".js"))
-        .unwrap_or(import_path);
-    let base_dir = module_path.parent().unwrap_or_else(|| Path::new(""));
-    let normalized = normalize_module_path(&base_dir.join(clean));
-    let normalized = normalized.to_string_lossy().replace('\\', "/");
-    format!("/src/{}", normalized.trim_start_matches('/'))
-}
-
-/// Rewrite relative imports (./foo, ../foo) to /src/foo paths
-pub fn rewrite_local_imports(code: &str, module_path: &Path) -> String {
-    let re = regex::Regex::new(r#"from\s+['"](\.{1,2}/[^'"]+)['"]"#).unwrap();
-    re.replace_all(code, |caps: &regex::Captures| {
-        let raw_path = &caps[1];
-        format!("from '{}'", resolve_src_import(module_path, raw_path))
-    }).to_string()
-}
-
-/// Build an inline source map with original source content embedded and real mappings from SWC.
-/// Returns the full `//# sourceMappingURL=...` comment string.
-fn build_source_map_with_mappings(original_source: &str, swc_mappings: Vec<(swc_core::common::BytePos, swc_core::common::LineCol)>) -> String {
-    // Convert SWC's BytePos/LineCol mappings to proper VLQ format
-    // SWC mappings are (generated_position, original_line_col)
-    
-    // Group mappings by generated line
-    let mut line_mappings: Vec<Vec<(u32, u32, u32)>> = Vec::new(); // (gen_col, orig_line, orig_col)
-    
-    for (_, linecol) in &swc_mappings {
-        let gen_col = linecol.col;
-        // Approximate original line/col from SWC's output
-        let orig_line = linecol.line;
-        let orig_col = linecol.col;
-
-        let gen_line = linecol.line as usize;
-        while line_mappings.len() <= gen_line {
-            line_mappings.push(Vec::new());
-        }
-        line_mappings[gen_line].push((gen_col, orig_line, orig_col));
-    }
-    
-    // Build VLQ mappings string
-    let mut mappings = String::new();
-    let mut last_gen_col = 0i32;
-    let mut last_source = 0i32;
-    let mut last_orig_line = 0i32;
-    let mut last_orig_col = 0i32;
-    
-    for (i, line) in line_mappings.iter().enumerate() {
-        if i > 0 {
-            mappings.push(';'); // End of line
-            last_gen_col = 0;
-        }
-        
-        for (j, (gen_col, orig_line, orig_col)) in line.iter().enumerate() {
-            if j > 0 {
-                mappings.push(','); // Separator within line
-            }
-            
-            let gen_col_i32 = *gen_col as i32;
-            let orig_line_i32 = *orig_line as i32;
-            let orig_col_i32 = *orig_col as i32;
-            
-            // VLQ encode: gen_col, source_idx, orig_line, orig_col
-            mappings.push_str(&vlq_encode_segment(gen_col_i32 - last_gen_col));
-            mappings.push_str(&vlq_encode_segment(0 - last_source)); // source index 0
-            mappings.push_str(&vlq_encode_segment(orig_line_i32 - last_orig_line));
-            mappings.push_str(&vlq_encode_segment(orig_col_i32 - last_orig_col));
-            
-            last_gen_col = gen_col_i32;
-            last_source = 0;
-            last_orig_line = orig_line_i32;
-            last_orig_col = orig_col_i32;
-        }
-    }
-
-    // Build source map JSON with real mappings
-    let source_map = serde_json::json!({
-        "version": 3,
-        "sources": ["input.tsx"],
-        "sourcesContent": [original_source],
-        "mappings": mappings,
-        "names": []
-    });
-
-    let json_str = serde_json::to_string(&source_map).unwrap_or_default();
-    let encoded = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        json_str.as_bytes(),
-    );
-    format!("//# sourceMappingURL=data:application/json;base64,{}\n", encoded)
-}
-
-/// VLQ encode a single integer value
-fn vlq_encode_segment(value: i32) -> String {
-    // VLQ encoding: 
-    // 1. Convert signed to unsigned (zigzag encoding)
-    // 2. Split into 5-bit chunks
-    // 3. Set continuation bit for all but last chunk
-    // 4. Map to base64 characters
-    
-    // Use safe zigzag encoding to avoid overflow for i32::MIN
-    // zigzag: (value << 1) ^ (value >> 31)
-    let vlq = (value.wrapping_shl(1) ^ (value >> 31)) as u32;
-    
-    let base64_chars = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut result = String::new();
-    let mut remaining = vlq;
-    
-    loop {
-        let mut digit = remaining & 0x1F; // 5 bits
-        remaining >>= 5;
-        
-        if remaining > 0 {
-            digit |= 0x20; // Set continuation bit
-        }
-        
-        result.push(base64_chars[digit as usize] as char);
-        
-        if remaining == 0 {
-            break;
-        }
-    }
-    
-    result
 }
 
 #[cfg(test)]
@@ -371,48 +404,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_rewrite_local_imports() {
-        // Relative import with .tsx extension
-        let input = r#"import { foo } from './utils.tsx'"#;
-        let output = rewrite_local_imports(input, Path::new("main.tsx"));
-        assert_eq!(output, "import { foo } from '/src/utils'");
+    fn module_specifiers_only() {
+        let code = r#"import './x'; export * from '../a.ts'; import('./b.tsx'); console.log("from './x'")"#;
+        for min in [false, true] {
+            let out = transform_tsx_with_options(code, min).unwrap();
+            for path in ["./x.js", "../a.js", "./b.js", "from './x'"] {
+                assert!(out.js.contains(path), "{}", out.js);
+            }
+            assert_eq!(out.source_map.is_none(), min);
+        }
+    }
 
-        // Relative import with .ts extension
-        let input = r#"import { bar } from '../helpers.ts'"#;
-        let output = rewrite_local_imports(input, Path::new("pages/home.tsx"));
-        assert_eq!(output, "import { bar } from '/src/helpers'");
-
-        // Relative import without extension
-        let input = r#"import { baz } from './module'"#;
-        let output = rewrite_local_imports(input, Path::new("features/page.tsx"));
-        assert_eq!(output, "import { baz } from '/src/features/module'");
-
-        // Nested import keeps module directory context
-        let input = r#"import { thing } from '../shared/thing.ts'"#;
-        let output = rewrite_local_imports(input, Path::new("features/dashboard/page.tsx"));
-        assert_eq!(output, "import { thing } from '/src/features/shared/thing'");
-
-        // Double quotes
-        let input = r#"import { x } from "../foo.js""#;
-        let output = rewrite_local_imports(input, Path::new("nested/entry.tsx"));
-        assert_eq!(output, "import { x } from '/src/foo'");
-
-        // Multiple imports in one file
-        let input = r#"import { a } from './a.tsx';
-import { b } from '../b.ts';"#;
-        let output = rewrite_local_imports(input, Path::new("nested/view.tsx"));
-        assert!(output.contains("from '/src/nested/a'"));
-        assert!(output.contains("from '/src/b'"));
-
-        // Imports that walk above src root clamp to src root
-        let input = r#"import { root } from '../../../root.ts'"#;
-        let output = rewrite_local_imports(input, Path::new("nested/deep/page.tsx"));
-        assert_eq!(output, "import { root } from '/src/root'");
-
-        // Absolute import should not change
-        let input = r#"import { signal } from '/@runtime'"#;
-        let output = rewrite_local_imports(input, Path::new("main.tsx"));
-        assert_eq!(output, input);
+    #[test]
+    fn local_names_and_explicit_imports() {
+        let out=transform_tsx_with_options_at_path("import { Button } from '/@ui'; const signal=1; export const x=<Button aria-label='ok' key={0}>{signal}</Button>",Path::new("sub/view.tsx"),true).unwrap().js;
+        assert_eq!(out.matches("ui.js").count(), 1);
+        assert!(
+            out.contains("../../runtime/ui.js")
+                && out.contains("aria-label")
+                && out.contains("key")
+        );
+        assert!(!out.contains("signal,"));
     }
 
     #[test]
@@ -421,8 +433,9 @@ import { b } from '../b.ts';"#;
 import { ButtonRow } from './ButtonRow.tsx';
 const App = defineComponent(() => () => <ButtonRow />);
 "#;
-        let compiled = transform_tsx_at_path(source, Path::new("components/forms/Form.tsx")).unwrap();
-        assert!(compiled.js.contains("from '/src/components/forms/ButtonRow'"));
+        let compiled =
+            transform_tsx_at_path(source, Path::new("components/forms/Form.tsx")).unwrap();
+        assert!(compiled.js.contains("./ButtonRow.js"));
     }
 
     #[test]
@@ -435,7 +448,41 @@ const App = defineComponent(() => {
 "#;
         let compiled = transform_tsx(source).unwrap();
         assert!(compiled.js.contains("onMount"));
-        assert!(compiled.js.contains("onUnmount"));
+        assert!(!compiled.js.contains("onUnmount"));
+    }
+
+    #[test]
+    fn debug_map_accounts_for_injected_lines() {
+        let out = transform_tsx_at_path("\n\nconst count = signal(0);", Path::new("nested/app.ts"))
+            .unwrap();
+        let json = decode_source_map(out.source_map.as_ref().unwrap());
+        let map = sourcemap::SourceMap::from_slice(json.as_bytes()).unwrap();
+        let token = map.lookup_token(1, 6).unwrap();
+        assert_eq!(token.get_source(), Some("nested/app.ts"));
+        assert_eq!(token.get_src_line(), 2);
+    }
+
+    #[test]
+    fn runtime_and_ui_exports_have_types() {
+        let types = include_str!("../runtime/types.d.ts");
+        for (api, code) in [
+            (RUNTIME, crate::RUNTIME_JS),
+            (ALL_UI_COMPONENTS, crate::UI_JS),
+        ] {
+            for name in api {
+                assert!(
+                    code.contains(&format!("export function {name}("))
+                        || code.contains(&format!("export var {name} =")),
+                    "missing {name}"
+                );
+                assert!(
+                    types.contains(&format!("function {name}("))
+                        || types.contains(&format!("function {name}<"))
+                        || types.contains(&format!("const {name}:")),
+                    "missing type for {name}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -456,7 +503,7 @@ const App = defineComponent(() => {
         assert!(sm.contains("sourceMappingURL"));
         // Decode and verify source map content
         let decoded = decode_source_map(&sm);
-        assert!(decoded.contains("input.tsx"));
+        assert!(decoded.contains("main.tsx"));
         assert!(decoded.contains("\"version\":3"));
     }
 
@@ -523,7 +570,7 @@ function ( {
         let result = transform_tsx(source).unwrap();
         let sm = result.source_map.unwrap();
         let decoded = decode_source_map(&sm);
-        assert!(decoded.contains("input.tsx"));
+        assert!(decoded.contains("main.tsx"));
         assert!(decoded.contains("Hello World"));
         assert!(decoded.contains("\"version\":3"));
     }
@@ -531,10 +578,8 @@ function ( {
     fn decode_source_map(sm: &str) -> String {
         let prefix = "//# sourceMappingURL=data:application/json;base64,";
         let b64 = sm.strip_prefix(prefix).unwrap().trim();
-        let decoded = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            b64,
-        ).unwrap();
+        let decoded =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
         String::from_utf8(decoded).unwrap()
     }
 
@@ -549,7 +594,12 @@ const App = defineComponent(() => {
         let min = transform_tsx_with_options(source, true).unwrap().js;
 
         // Minified output should be shorter
-        assert!(min.len() < non_min.len(), "min={} < non_min={}", min.len(), non_min.len());
+        assert!(
+            min.len() < non_min.len(),
+            "min={} < non_min={}",
+            min.len(),
+            non_min.len()
+        );
         // Minified should have fewer newlines
         let min_newlines = min.chars().filter(|&c| c == '\n').count();
         let non_newlines = non_min.chars().filter(|&c| c == '\n').count();

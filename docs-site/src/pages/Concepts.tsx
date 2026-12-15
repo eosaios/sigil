@@ -138,7 +138,7 @@ export const ConceptsPage = defineComponent(() => {
         h('div', { style: 'margin-bottom: 64px;' },
             h('h2', { style: 'font-size: 22px; font-weight: 600; color: #111827; margin: 0 0 16px 0;' }, 'Fragment'),
             h('p', { style: 'font-size: 15px; color: #4b5563; margin: 0 0 16px 0; line-height: 1.6;' },
-                'Fragment 允许你在不创建额外 DOM 节点的情况下组合多个子元素。'
+                'Fragment 使用 display: contents 的 span 包裹子元素。表格行等受限结构使用原生元素。'
             ),
             h(CodeBlock, {
                 lang: 'tsx',

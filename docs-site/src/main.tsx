@@ -20,30 +20,22 @@ var pageNames = {
     comparison: '框架对比'
 };
 
-// Create all page component instances once
-var homeComp = HomePage();
-var guideComp = GuidePage();
-var conceptsComp = ConceptsPage();
-var apiComp = ApiPage();
-var componentsComp = ComponentsPage();
-var examplesComp = ExamplesPage();
-var comparisonComp = ComparisonPage();
-
-var pageComponentsMap = {
-    home: homeComp,
-    guide: guideComp,
-    concepts: conceptsComp,
-    api: apiComp,
-    components: componentsComp,
-    examples: examplesComp,
-    comparison: comparisonComp
+// Create fresh views after leaving a page has disposed its listeners.
+const pageComponentsMap = {
+    home: HomePage,
+    guide: GuidePage,
+    concepts: ConceptsPage,
+    api: ApiPage,
+    components: ComponentsPage,
+    examples: ExamplesPage,
+    comparison: ComparisonPage
 };
 
 function getPageFromHash() {
     var hash = window.location.hash;
     if (hash && hash.length > 1) {
         var page = hash.substring(1);
-        if (pageComponentsMap[page]) {
+        if (Object.hasOwn(pageComponentsMap, page)) {
             return page;
         }
     }
@@ -75,7 +67,7 @@ var App = defineComponent(function() {
             h('div', { style: 'flex: 1; margin-left: 240px;' },
                 h(TopBar, { title: pageNames[currentPage.get()] || '首页' }),
                 h('main', { style: 'padding: 88px 32px 32px;' },
-                    pageComponentsMap[currentPage.get()]
+                    pageComponentsMap[currentPage.get()]()
                 )
             )
         )
