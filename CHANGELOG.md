@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### UI 0.1.1
+- Add an optional host stylesheet mode for embedded interfaces. Standalone pages keep their default reset and keyboard focus styles.
+
 ### Review fixes
 - Resolve local module targets before replacing a build. Rewrite custom entry URLs and inline module imports without editing ordinary page text. Mark development-only scripts with `data-sigil-dev`.
 - Preserve JSX helper scope, markup-valued props and whitespace adjacent to inline elements.
