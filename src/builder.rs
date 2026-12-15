@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use anyhow::Result;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -75,16 +76,13 @@ fn write_build(
     output_dir: &Path,
     files: &[std::path::PathBuf],
 ) -> Result<()> {
-    // Copy and transform index.html
+    let outputs: BTreeSet<_> = files
+        .iter()
+        .map(|file| file.strip_prefix(src_dir).unwrap().with_extension("js"))
+        .collect();
     let html_src = root_dir.join("index.html");
     if html_src.exists() {
-        let html = fs::read_to_string(&html_src)?;
-        let html = html
-            .replace("/@runtime", "/runtime/runtime.js")
-            .replace("/@ui", "/runtime/ui.js")
-            .replace("/src/main.tsx", "/src/main.js");
-        // Remove live reload script block
-        let html = strip_sse_script(&html);
+        let html = transform_html(&fs::read_to_string(&html_src)?, &outputs)?;
         fs::write(output_dir.join("index.html"), &html)?;
         println!("✅ Wrote index.html ({})", format_size(html.len()));
     }
@@ -105,7 +103,11 @@ fn write_build(
 
         let source = fs::read_to_string(src_file)?;
         let original_size = source.len();
-        let compiled = compiler::transform_tsx_with_options_at_path(&source, relative, true)?.js;
+        let compiled = compiler::transform_tsx_with_options_at_path(&source, relative, true)?;
+        for path in &compiled.local_imports {
+            validate_module(relative, path, &outputs)?;
+        }
+        let compiled = compiled.js;
 
         let minified_size = compiled.len();
 
@@ -213,19 +215,105 @@ fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Strip the SSE live reload script from HTML for production
-fn strip_sse_script(html: &str) -> String {
-    if let Some(start) = html.find("/@reload") {
-        if let Some(tag_start) = html[..start].rfind("<script") {
-            if let Some(end) = html[tag_start..].find("</script>") {
-                let full_end = tag_start + end + 9;
-                let mut result = html[..tag_start].to_string();
-                result.push_str(&html[full_end..]);
-                return result.replace("<script type=\"module\"></body>", "</body>");
-            }
+// Check the logical output tree (including case) before swapping a release directory.
+fn validate_module(from: &Path, url: &str, outputs: &BTreeSet<std::path::PathBuf>) -> Result<()> {
+    let (mut dest, path) = match url.strip_prefix("/src/") {
+        Some(rest) => (std::path::PathBuf::new(), rest),
+        None => (from.parent().unwrap_or(Path::new("")).to_path_buf(), url),
+    };
+    for part in path.split('/') {
+        match part {
+            "" | "." => (),
+            ".." => anyhow::ensure!(dest.pop(), "{}: import outside src: {url}", from.display()),
+            _ => dest.push(part),
         }
     }
-    html.to_string()
+    anyhow::ensure!(
+        outputs.contains(&dest),
+        "{}: missing module {url}",
+        from.display()
+    );
+    Ok(())
+}
+
+// Preserve original bytes outside the entry URLs and explicitly marked dev scripts.
+// Tokenization keeps comments, script bodies and quoted attributes out of the tag scan.
+fn transform_html(html: &str, outputs: &BTreeSet<std::path::PathBuf>) -> Result<String> {
+    use html5gum::{DefaultEmitter, Token, Tokenizer};
+    let mut emitter = DefaultEmitter::<usize>::new_with_span();
+    emitter.naively_switch_states(true);
+    let src_attr = regex::Regex::new(r#"(?i)^src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)?;
+    let mut edits = Vec::new();
+    let mut script = None;
+    for token in Tokenizer::new_with_emitter(html, emitter) {
+        match token? {
+            Token::StartTag(tag) if tag.name == b"script" => script = Some(tag),
+            Token::EndTag(end) if end.name == b"script" => {
+                let Some(tag) = script.take() else { continue };
+                if tag.attributes.contains_key(&b"data-sigil-dev"[..]) {
+                    edits.push((tag.span.start..end.span.end, String::new()));
+                    continue;
+                }
+                let Some(src) = tag.attributes.get(&b"src"[..]) else {
+                    if tag
+                        .attributes
+                        .get(&b"type"[..])
+                        .is_some_and(|t| t.eq_ignore_ascii_case(b"module"))
+                    {
+                        let span = tag.span.end..end.span.start;
+                        let source = html
+                            .get(span.clone())
+                            .ok_or_else(|| anyhow::anyhow!("invalid module span"))?;
+                        if source.contains("/src/") || source.contains("/@") {
+                            let inline = compiler::inline_entry(source)?;
+                            for path in inline.local_imports {
+                                validate_module(Path::new("index.html"), &path, outputs)?;
+                            }
+                            edits.push((span, inline.js));
+                        }
+                    }
+                    continue;
+                };
+                let start = src.span.start;
+                let attr = html
+                    .get(start..tag.span.end)
+                    .ok_or_else(|| anyhow::anyhow!("invalid script span"))?;
+                let Some(caps) = src_attr.captures(attr) else {
+                    continue;
+                };
+                let value = caps.iter().skip(1).flatten().next().unwrap();
+                let (path, suffix) = compiler::split_suffix(value.as_str());
+                if matches!(path, "/@ui" | "/@runtime") {
+                    edits.push((
+                        start + value.start()..start + value.end(),
+                        format!("/runtime/{}.js{suffix}", &path[2..]),
+                    ));
+                    continue;
+                }
+                let Some(module) = path
+                    .strip_prefix("/src/")
+                    .or_else(|| path.strip_prefix("./src/"))
+                    .or_else(|| path.strip_prefix("src/"))
+                else {
+                    continue;
+                };
+                let url = format!("/src/{}", compiler::module_url(module));
+                validate_module(Path::new("index.html"), &url, outputs)?;
+                edits.push((
+                    start + value.start()..start + value.end(),
+                    format!("{url}{suffix}"),
+                ));
+            }
+            _ => (),
+        }
+    }
+    anyhow::ensure!(script.is_none(), "unterminated script in index.html");
+    let mut result = html.to_owned();
+    for (span, value) in edits.into_iter().rev() {
+        anyhow::ensure!(result.get(span.clone()).is_some(), "invalid script span");
+        result.replace_range(span, &value);
+    }
+    Ok(result)
 }
 
 fn collect_source_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) -> Result<()> {
@@ -260,6 +348,15 @@ mod tests {
         fs::write(&entry, "const x:number=42;").unwrap();
         build(&root, &out).unwrap();
         let before = fs::read(out.join("src/main.js")).unwrap();
+        for source in [
+            "import './missing'",
+            "export * from './lib'",
+            "import('./missing.ts')",
+        ] {
+            fs::write(&entry, source).unwrap();
+            assert!(build(&root, &out).is_err());
+            assert_eq!(fs::read(out.join("src/main.js")).unwrap(), before);
+        }
         fs::write(&entry, "const {").unwrap();
         assert!(build(&root, &out).is_err());
         assert_eq!(fs::read(out.join("src/main.js")).unwrap(), before);
@@ -278,18 +375,44 @@ mod tests {
     #[test]
     fn test_strip_sse_script() {
         let html = r#"<html><body>
-<script type="module">
+<script type="module" data-sigil-dev>
     const es = new EventSource('/@reload');
 </script>
 </body></html>"#;
-        let output = strip_sse_script(html);
+        let output = transform_html(html, &BTreeSet::new()).unwrap();
         assert!(!output.contains("EventSource"));
         assert!(output.contains("</body>"));
     }
 
     #[test]
+    fn script_entries_only() {
+        let html = r#"<!-- <script src="/src/missing.ts"></script> -->
+<p>/@ui /@reload</p><script>const text = "/src/main.tsx";</script>
+<ScRiPt data-src="ignored" SRC = '/src/feature/main.tsx?x=1#top' type="module"></sCrIpT>
+<script src=./src/second.ts></script>"#;
+        let files = BTreeSet::from(["feature/main.js".into(), "second.js".into()]);
+        let out = transform_html(html, &files).unwrap();
+        assert_eq!(
+            out,
+            html.replace("feature/main.tsx", "feature/main.js")
+                .replace("./src/second.ts", "/src/second.js")
+        );
+        assert!(transform_html(html, &BTreeSet::new()).is_err());
+    }
+
+    #[test]
+    fn inline_imports_retain_unrelated_text_and_attributes() {
+        let html = "<p>🪴</p>\r\n<script type='module'>\r\nimport { App } from '/src/main.tsx'; import '/@ui'; document.title='/@ui';\r\n</script>";
+        let output = transform_html(html, &BTreeSet::from(["main.js".into()])).unwrap();
+        assert!(output.contains(r#"from "/src/main.js""#));
+        assert!(output.contains(r#"import "/runtime/ui.js""#));
+        assert!(output.contains("document.title='/@ui';"));
+        assert!(output.ends_with("\r\n</script>"));
+    }
+
+    #[test]
     fn keep_application_event_streams() {
         let html = "<script>new EventSource('/events')</script>";
-        assert_eq!(strip_sse_script(html), html);
+        assert_eq!(transform_html(html, &BTreeSet::new()).unwrap(), html);
     }
 }

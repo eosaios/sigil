@@ -4,11 +4,44 @@
 use swc_core::ecma::ast::*;
 use swc_core::ecma::visit::{Fold, FoldWith};
 
-pub struct JsxVisitor;
+pub struct JsxVisitor {
+    pub element: String,
+    pub fragment: String,
+}
+
+// Preserve the spaces touching inline elements. Only remove indentation around line breaks.
+fn jsx_text(text: &str) -> String {
+    let lines: Vec<_> = text.split('\n').collect();
+    let mut parts = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let mut part = line.trim_end_matches('\r');
+        if i != 0 {
+            part = part.trim_start_matches([' ', '\t']);
+        }
+        if i + 1 != lines.len() {
+            part = part.trim_end_matches([' ', '\t']);
+        }
+        if !part.is_empty() {
+            parts.push(part);
+        }
+    }
+    parts.join(" ")
+}
 
 impl JsxVisitor {
-    pub fn new() -> Self {
-        Self
+    pub fn new(source: &str) -> Self {
+        // A prop called h (height) must not capture the compiler's element helper.
+        let fresh = |base: &str| {
+            let mut name = base.to_owned();
+            while source.contains(&name) {
+                name.push('_');
+            }
+            name
+        };
+        Self {
+            element: fresh("__sigil_h"),
+            fragment: fresh("__sigil_Fragment"),
+        }
     }
 
     fn transform_jsx_element(&mut self, el: JSXElement) -> Expr {
@@ -43,7 +76,7 @@ impl JsxVisitor {
             }))),
         };
 
-        // Extract Props - separate regular props and spread props
+        // Preserve source order, including spread attributes.
         let mut regular_props: Vec<PropOrSpread> = Vec::new();
 
         for attr in &el.opening.attrs {
@@ -68,6 +101,12 @@ impl JsxVisitor {
                                 } else {
                                     continue;
                                 }
+                            }
+                            Some(JSXAttrValue::JSXElement(element)) => {
+                                Box::new(self.transform_jsx_element((**element).clone()))
+                            }
+                            Some(JSXAttrValue::JSXFragment(fragment)) => {
+                                Box::new(self.transform_jsx_fragment(fragment.clone()))
                             }
                             _ => Box::new(Expr::Lit(Lit::Bool(Bool {
                                 value: true,
@@ -97,11 +136,7 @@ impl JsxVisitor {
             .iter()
             .filter_map(|child| match child {
                 JSXElementChild::JSXText(t) => {
-                    let trimmed = if t.value.contains('\n') {
-                        t.value.trim()
-                    } else {
-                        &t.value
-                    };
+                    let trimmed = jsx_text(&t.value);
                     if trimmed.is_empty() {
                         None
                     } else {
@@ -151,7 +186,10 @@ impl JsxVisitor {
         // A single calling convention preserves keys, ordered spreads and variadic children.
         Expr::Call(CallExpr {
             span: el.span,
-            callee: Callee::Expr(Box::new(Expr::Ident(Ident::new("h".into(), el.span)))),
+            callee: Callee::Expr(Box::new(Expr::Ident(Ident::new(
+                self.element.clone().into(),
+                el.span,
+            )))),
             args: [
                 vec![
                     ExprOrSpread {
@@ -196,11 +234,7 @@ impl JsxVisitor {
             .iter()
             .filter_map(|child| match child {
                 JSXElementChild::JSXText(t) => {
-                    let trimmed = if t.value.contains('\n') {
-                        t.value.trim()
-                    } else {
-                        &t.value
-                    };
+                    let trimmed = jsx_text(&t.value);
                     if trimmed.is_empty() {
                         None
                     } else {
@@ -262,7 +296,7 @@ impl JsxVisitor {
         Expr::Call(CallExpr {
             span: frag.span,
             callee: Callee::Expr(Box::new(Expr::Ident(Ident::new(
-                "Fragment".into(),
+                self.fragment.clone().into(),
                 frag.span,
             )))),
             args: vec![ExprOrSpread {

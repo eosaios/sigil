@@ -116,3 +116,69 @@ test('a queued effect and all cleanup callbacks stop together', async () => {
     await nextTick();
     assert.deepEqual(history, [true,'last','first']);
 });
+
+test('nested effects retire before their parent runs again', async () => {
+    const change = signal(0), source = signal(0);
+    let reads = 0;
+    const View = defineComponent(() => {
+        effect(() => {
+            change.get();
+            effect(() => { source.get(); reads++; });
+        });
+        return () => h('p');
+    });
+    const root = View();
+    for (let i = 1; i <= 5; i++) {
+        change.set(i);
+        await nextTick();
+        assert.equal(source._subs.size, 1);
+    }
+    unmount(root);
+    source.set(1);
+    await nextTick();
+    assert.equal(reads, 6);
+    assert.equal(source._subs.size, 0);
+});
+
+test('resource key failures abort previous work and preserve other subscriptions', async () => {
+    const key = signal(0), changes = [];
+    const state = resource(() => {
+        const id = key.get();
+        if (id === 1) throw Error('invalid key');
+        return id;
+    }, async id => id);
+    const stop = effect(() => { changes.push(key.get()); });
+    key.set(1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.get().status, 'error');
+    assert.match(state.get().error.message, /invalid key/);
+    key.set(2);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(changes, [0, 1, 2]);
+    assert.deepEqual(state.get(), { status: 'ready', value: 2 });
+    stop();
+    state.dispose();
+});
+
+test('a failed live text binding recovers through its view boundary', async () => {
+    const source = signal(0);
+    const derived = computed(() => {
+        if (source.get() === 1) throw Error('bad value');
+        return source.get();
+    });
+    const View = errorBoundary(defineComponent(() => () => h('div', {}, derived)));
+    const root = View();
+    source.set(1);
+    await nextTick();
+    assert.match(root.textContent, /bad value/);
+    source.set(2);
+    await nextTick();
+    assert.equal(root.textContent, '2');
+    unmount(root);
+    derived.dispose();
+    assert.equal(source._subs.size, 0);
+});
+
+test('nextTick rejects when a callback throws', async () => {
+    await assert.rejects(nextTick(() => { throw Error('tick'); }), /tick/);
+});

@@ -152,6 +152,7 @@ impl Emitter for ErrorCapturer {
 #[derive(Clone)]
 pub struct CompileResult {
     pub js: String,
+    pub local_imports: Vec<String>,
     #[allow(dead_code)]
     pub source_map: Option<String>,
 }
@@ -234,7 +235,8 @@ fn do_transform(
         )
     })?;
     // Lower before resolution so JSX-only imports and generated h/Fragment are visible.
-    module = module.fold_with(&mut JsxVisitor::new());
+    let mut jsx = JsxVisitor::new(source);
+    module = module.fold_with(&mut jsx);
 
     // 3. Scope analysis
     let unresolved_mark = Mark::new();
@@ -253,7 +255,9 @@ fn do_transform(
 
     let mut imports = Imports {
         unresolved: unresolved_mark,
+        inline_edits: None,
         names: BTreeSet::new(),
+        local_imports: Vec::new(),
         runtime_base: if minify {
             format!("{}runtime/", "../".repeat(module_path.components().count()))
         } else {
@@ -263,11 +267,19 @@ fn do_transform(
     module.visit_mut_with(&mut imports);
     let mut prefix = String::new();
     for (file, api) in [("runtime", RUNTIME), ("ui", ALL_UI_COMPONENTS)] {
-        let used: Vec<_> = api
+        let mut used: Vec<_> = api
             .iter()
             .copied()
             .filter(|name| imports.names.contains(*name))
+            .map(str::to_owned)
             .collect();
+        if file == "runtime" {
+            for (export, alias) in [("h", &jsx.element), ("Fragment", &jsx.fragment)] {
+                if imports.names.contains(alias) {
+                    used.push(format!("{export} as {alias}"));
+                }
+            }
+        }
         if !used.is_empty() {
             prefix.push_str(&format!(
                 "import {{ {} }} from '{}';\n",
@@ -333,13 +345,19 @@ fn do_transform(
         js.push_str(&comment);
         Some(comment)
     };
-    Ok(CompileResult { js, source_map })
+    Ok(CompileResult {
+        js,
+        source_map,
+        local_imports: imports.local_imports,
+    })
 }
 
 struct Imports {
     unresolved: Mark,
+    inline_edits: Option<Vec<(swc_core::common::Span, String)>>,
     names: BTreeSet<String>,
     runtime_base: String,
+    local_imports: Vec<String>,
 }
 
 impl Imports {
@@ -347,30 +365,91 @@ impl Imports {
         let ext = if self.runtime_base == "/@" { "" } else { ".js" };
         format!("{}{file}{ext}", self.runtime_base)
     }
-    fn rewrite(&self, src: &mut Str) {
+    fn rewrite(&mut self, src: &mut Str) {
         let raw = src.value.as_ref();
+        let from_index = self.inline_edits.is_some();
         let path = match raw {
             "/@runtime" | "/@ui" => self.framework(&raw[2..]),
-            _ if raw.starts_with("./") || raw.starts_with("../") => {
-                let path = Path::new(raw);
-                match path.extension().and_then(|x| x.to_str()) {
-                    Some("ts" | "tsx" | "jsx") => {
-                        path.with_extension("js").to_string_lossy().into_owned()
-                    }
-                    None => format!("{raw}.js"),
-                    _ => return,
-                }
+            _ if raw.starts_with("/src/")
+                || raw.starts_with("./src/") && from_index
+                || (!from_index && (raw.starts_with("./") || raw.starts_with("../"))) =>
+            {
+                let (file, suffix) = split_suffix(raw);
+                let output = if from_index {
+                    module_url(file.strip_prefix('.').unwrap_or(file))
+                } else {
+                    module_url(file)
+                };
+                self.local_imports.push(output.clone());
+                format!("{output}{suffix}")
             }
             _ => return,
         };
+        if let Some(edits) = &mut self.inline_edits {
+            edits.push((src.span, path));
+            return;
+        }
         src.value = path.into();
         src.raw = None;
     }
 }
 
+// Older starters import the app directly inside a module script. Only patch actual
+// module specifiers, leaving all other HTML, string literals and comments intact.
+pub fn inline_entry(source: &str) -> Result<CompileResult> {
+    let cm: Lrc<SourceMap> = Default::default();
+    let fm = cm.new_source_file(FileName::Custom("index.html".into()), source.into());
+    let mut parser = Parser::new(
+        Syntax::Es(Default::default()),
+        StringInput::from(&*fm),
+        None,
+    );
+    let mut module = parser
+        .parse_module()
+        .map_err(|err| anyhow::anyhow!("index.html: {}", err.kind().msg()))?;
+    let mut imports = Imports {
+        unresolved: Mark::root(),
+        names: BTreeSet::new(),
+        local_imports: vec![],
+        runtime_base: "/runtime/".into(),
+        inline_edits: Some(vec![]),
+    };
+    module.visit_mut_with(&mut imports);
+    let mut js = source.to_owned();
+    let mut edits = imports.inline_edits.unwrap();
+    edits.sort_by_key(|(span, _)| span.lo);
+    for (span, value) in edits.into_iter().rev() {
+        let range = (span.lo.0 - fm.start_pos.0) as usize..(span.hi.0 - fm.start_pos.0) as usize;
+        let quoted = serde_json::to_string(&value)?.replace('<', "\\u003c");
+        js.replace_range(range, &quoted);
+    }
+    Ok(CompileResult {
+        js,
+        local_imports: imports.local_imports,
+        source_map: None,
+    })
+}
+
+pub fn split_suffix(url: &str) -> (&str, &str) {
+    url.split_at(url.find(['?', '#']).unwrap_or(url.len()))
+}
+
+pub fn module_url(file: &str) -> String {
+    for ext in [".tsx", ".ts", ".jsx"] {
+        if let Some(base) = file.strip_suffix(ext) {
+            return format!("{base}.js");
+        }
+    }
+    if file.ends_with(".js") {
+        file.to_owned()
+    } else {
+        format!("{file}.js")
+    }
+}
+
 impl VisitMut for Imports {
     fn visit_mut_ident(&mut self, id: &mut Ident) {
-        if id.span.ctxt.has_mark(self.unresolved) {
+        if self.inline_edits.is_none() && id.span.ctxt.has_mark(self.unresolved) {
             self.names.insert(id.sym.to_string());
         }
     }
@@ -413,6 +492,27 @@ mod tests {
             }
             assert_eq!(out.source_map.is_none(), min);
         }
+    }
+
+    #[test]
+    fn scoped_jsx_helpers_and_inline_spaces() {
+        let src = r#"function Box({h, Fragment}) {
+            return <><Label icon=<b>OK</b> /><div>
+                Hello <strong>OK</strong> there
+            </div>{h}{Fragment}</>
+        }"#;
+        let out = transform_tsx(src).unwrap().js;
+        assert!(out.contains("h as __sigil_h") && out.contains("Fragment as __sigil_Fragment"));
+        for expected in ["__sigil_h(\"b\"", "\"Hello \"", "\" there\""] {
+            assert!(out.contains(expected), "{out}");
+        }
+    }
+
+    #[test]
+    fn module_names_with_periods_and_queries() {
+        let out = transform_tsx("import './data.en'; import('./next.tsx?debug#view');").unwrap();
+        assert_eq!(out.local_imports, ["./data.en.js", "./next.js"]);
+        assert!(out.js.contains("./next.js?debug#view"));
     }
 
     #[test]
@@ -497,7 +597,7 @@ const App = defineComponent(() => {
         assert!(result.is_ok());
         let compiled = result.unwrap();
         assert!(compiled.js.contains("from '/@runtime'"));
-        assert!(compiled.js.contains("h(\"div\""));
+        assert!(compiled.js.contains("__sigil_h(\"div\""));
         assert!(compiled.source_map.is_some());
         let sm = compiled.source_map.unwrap();
         assert!(sm.contains("sourceMappingURL"));
@@ -605,6 +705,6 @@ const App = defineComponent(() => {
         let non_newlines = non_min.chars().filter(|&c| c == '\n').count();
         assert!(min_newlines <= non_newlines);
         // Both should still contain the h() call
-        assert!(min.contains("h(\"div\""));
+        assert!(min.contains("__sigil_h(\"div\""));
     }
 }

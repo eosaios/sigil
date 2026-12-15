@@ -16,6 +16,13 @@ The starting checkout was `84e1e459bd3103028c6e9086f072484dfd5d911f`. Its change
 | Rendering | Render markup-shaped text and inspect the result. Reject inline event strings, active URL examples and srcdoc. No arbitrary rich HTML renderer is provided. |
 | Application | Field Atlas uses 1,200 synthetic records across five views. Exercise filtering, page selection, saved collections, role display, error/retry, loading, empty results, long detail content and theme persistence. Also revisit the docs counter, filter the older demo and click the generated starter. |
 
+## Additional regression checks
+
+- Exercise nested effect teardown, rejected tick callbacks, failed resource keys, direct computed bindings inside error boundaries and recovery in `tests/lifecycle.test.mjs`.
+- Check input focus and selection after a keyed move, controlled disclosure state and dynamic select options in `tests/controls.mjs` on both static browser engines.
+- Cover custom and inline entry scripts, missing modules, typed modules with dotted names, helper name collisions, JSX-valued props and multiline text with `cargo test --locked`. A failed local dependency check preserves the previous output.
+- Independent probes ran 500 randomized list mutations per engine and loaded nine compiled fixtures in Chromium. The fixtures covered localized helper names, custom entry points, text containing framework path names, nested markup, entities and spacing.
+
 ## Reproduce
 
 Run the README checks first. For the longer run, on a POSIX shell from the repository root, use

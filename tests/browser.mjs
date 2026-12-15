@@ -9,6 +9,7 @@ import { join, resolve, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { chromium, webkit } from 'playwright';
+import { checkControls } from './controls.mjs';
 
 const bin = resolve(process.env.SIG || 'target/debug/sig');
 const work = mkdtempSync(join(tmpdir(), 'sigil-'));
@@ -147,7 +148,10 @@ async function run(browserType, url, development) {
             assert.match(await asset.text(), /sourceMappingURL/);
             assert.equal((await page.request.get(url + '/missing.css')).status(), 404);
         }
-        if (!development) await stress(page, name);
+        if (!development) {
+            await page.evaluate(checkControls);
+            await stress(page, name);
+        }
         assert.deepEqual(errors, []);
     } finally { await browser.close(); }
 }

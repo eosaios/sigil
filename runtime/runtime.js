@@ -167,8 +167,13 @@ export function effect(fn, opts = {}) {
     }
     run.dependencies = new Set();
     run.sync = opts.sync;
+    run.view = opts.view;
+    run.own = child => cleanups.push(child);
     try { run(); } catch (error) { dispose(); throw error; }
-    if (currentComponent && !opts.node) {
+    if (currentEffect && !currentEffect.view && !opts.node) {
+        // Nested effects belong to this invocation, even on later parent runs.
+        currentEffect.own(dispose);
+    } else if (currentComponent && !opts.node) {
         currentComponent.onUnmountCallbacks.push(dispose);
         if (!opts.derived) currentComponent.abandoned.push(dispose);
     }
@@ -182,7 +187,12 @@ export function resource(source, load) {
     let generation = 0;
     const dispose = effect(cleanup => {
         revision.get();
-        const key = source();
+        let key;
+        try { key = source(); }
+        catch (error) {
+            state.set({ status: 'error', error });
+            return;
+        }
         const controller = new AbortController();
         const id = ++generation;
         cleanup(() => controller.abort());
@@ -319,7 +329,7 @@ export function defineComponent(componentFn) {
                     currentComponent = owner;
                     currentBoundary = saved;
                 }
-            });
+            }, { view: true });
             observeRemovals();
             for (const fn of scope.onMountCallbacks.splice(0)) fn();
             scope.abandoned.length = 0;
@@ -384,12 +394,16 @@ function diff(oldNode, newNode) {
     const oldAttrs = oldNode.getAttributeNames();
     const newAttrs = newNode.getAttributeNames();
     oldAttrs.forEach(a => {
-        if (a === 'open' && ['DIALOG', 'DETAILS'].includes(oldNode.tagName)) return;
+        if (a === 'open' && !newNode._controlled?.has('open') &&
+            ['DIALOG', 'DETAILS'].includes(oldNode.tagName)) return;
         if (!newNode.hasAttribute(a)) oldNode.removeAttribute(a);
     });
     newAttrs.forEach(a => {
         if (oldNode.getAttribute(a) !== newNode.getAttribute(a)) oldNode.setAttribute(a, newNode.getAttribute(a));
     });
+
+    // Moving candidate <option> nodes can change the candidate's selection.
+    const controlled = Array.from(newNode._controlled || [], key => [key, newNode[key]]);
 
     // Reconcile children
     const oldChildren = [...oldNode.childNodes];
@@ -422,8 +436,8 @@ function diff(oldNode, newNode) {
         }
     }
     // Apply controlled state after the options and input type have been patched.
-    for (const prop of newNode._controlled || []) {
-        if (oldNode[prop] !== newNode[prop]) oldNode[prop] = newNode[prop];
+    for (const [prop, value] of controlled) {
+        if (oldNode[prop] !== value) oldNode[prop] = value;
     }
     if (newNode._ref) newNode._ref(oldNode);
     return oldNode;
@@ -441,7 +455,16 @@ function keyedDiff(parent, oldChildren, newChildren) {
     for (let i = newChildren.length - 1; i >= 0; i--) {
         const next = newChildren[i];
         const live = source[i] < 0 ? next : diff(oldChildren[source[i]], next);
-        if (!stable.has(i)) parent.insertBefore(live, anchor);
+        if (!stable.has(i)) {
+            if (parent.moveBefore && live.parentNode === parent) {
+                parent.moveBefore(live, anchor);
+            } else {
+                const focused = document.activeElement;
+                const restore = focused && live.contains(focused);
+                parent.insertBefore(live, anchor);
+                if (restore && document.activeElement !== focused) focused.focus({ preventScroll: true });
+            }
+        }
         anchor = live;
     }
 }
@@ -500,10 +523,30 @@ function computeLIS(arr) {
 
 // --- 6. h (HyperScript) ---
 function bind(node, read, apply) {
+    const owner = currentBoundary && currentEffect?.view ? currentEffect : null;
     observeRemovals();
     const binding = node._bindings ||= { target: node, disposers: [] };
     currentComponent?.abandoned.push(() => drain(binding.disposers));
-    binding.disposers.push(effect(() => apply(binding.target, read()), { node: true }));
+    let initial = true;
+    const dispose = effect(() => {
+        try { apply(binding.target, read()); }
+        catch (error) {
+            if (!owner) throw error;
+            if (!initial) {
+                // Re-enter the view so its error boundary can replace the failed subtree.
+                scheduleEffect(owner);
+                return;
+            }
+            // The failed binding will be disposed. Let the owner observe recovery.
+            for (const subs of currentEffect.dependencies) {
+                owner.dependencies.add(subs);
+                subs.add(owner);
+            }
+            throw error;
+        }
+    }, { node: true });
+    initial = false;
+    binding.disposers.push(dispose);
 }
 
 const booleanProps = new Set(['disabled','required','readonly','multiple','hidden','autofocus','selected','open','inert','novalidate','formnovalidate','controls','autoplay','loop','muted']);
@@ -517,9 +560,10 @@ function applyProp(el, key, value) {
         el.style.cssText = Object.entries(value).map(([k,v]) =>
             k.replace(/[A-Z]/g, m => '-' + m.toLowerCase()) + ': ' + v).join('; ');
     } else if ((key === 'value' && ['INPUT','SELECT','TEXTAREA'].includes(el.tagName)) ||
+        (key === 'open' && ['DIALOG', 'DETAILS'].includes(el.tagName)) ||
         (key === 'checked' && el.tagName === 'INPUT') || (key === 'selectedIndex' && el.tagName === 'SELECT')) {
         (el._controlled ||= new Set()).add(key);
-        const next = key === 'checked' ? Boolean(value) : value ?? '';
+        const next = key === 'checked' || key === 'open' ? Boolean(value) : value ?? '';
         if (el[key] !== next) el[key] = next;
     } else if (value == null || (value === false && booleanProps.has(lower))) {
         el.removeAttribute(key);
@@ -1063,12 +1107,7 @@ export function deepEqual(a, b, seen) {
 
 // Next tick
 export function nextTick(fn) {
-    return new Promise(function(resolve) {
-        queueMicrotask(function() {
-            if (fn) fn();
-            resolve();
-        });
-    });
+    return Promise.resolve().then(fn);
 }
 
 // Clamp

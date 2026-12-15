@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Review fixes
+- Resolve local module targets before replacing a build. Rewrite custom entry URLs and inline module imports without editing ordinary page text. Mark development-only scripts with `data-sigil-dev`.
+- Preserve JSX helper scope, markup-valued props and whitespace adjacent to inline elements.
+- Retain focus on keyed input moves and synchronize select and disclosure state. Dispose nested effects, propagate binding errors to view boundaries and reject failed tick callbacks.
+
 ### Application validation
 - Added the [Field Atlas example](examples/atlas), [agent guide](docs/guide.md), strict type fixtures, runtime regressions and real browser tests. See [validation](docs/validation.md) for observed coverage and limits.
 - Added resource cancellation, explicit unmount, scoped cleanup, error recovery, theme tokens, AppShell, DataTable, Dialog, Drawer, Popover and CodeBlock.
