@@ -73,13 +73,13 @@ test: add integration tests for compiler pipeline
 ### Prerequisites
 
 - **Rust** (latest stable): `rustup install stable`
-- **Node.js** 18+: for running runtime tests
+- **Node.js** 20+: for running runtime tests
 - **Cargo**: comes with Rust installation
 
 ### Building from Source
 
 ```bash
-git clone https://github.com/DreamSailing/sigil.git
+git clone https://github.com/eosaios/sigil.git
 cd sigil
 cargo build --release
 ```
@@ -90,7 +90,7 @@ The binary will be at `target/release/sig`.
 
 **Rust tests** (compiler, builder, server):
 ```bash
-cargo test
+cargo test --locked
 ```
 
 **JavaScript runtime tests**:
@@ -101,6 +101,11 @@ npm test
 **JavaScript runtime tests (strict / CI)**:
 ```bash
 npm run test:strict
+npm run test:runtime
+npm run typecheck
+cargo build --locked
+npx playwright install chromium webkit
+npm run test:browser
 ```
 
 ### Project Structure
@@ -115,7 +120,7 @@ sigil/
 │   └── builder.rs        # Production build with minification
 ├── runtime/
 │   ├── runtime.js        # Core reactive system (signal, computed, effect, h)
-│   ├── ui.js             # UI component library (36 components)
+│   ├── ui.js             # SigUI components and design tokens
 │   ├── types.d.ts        # TypeScript declarations
 │   ├── runtime.test.js   # Runtime unit tests
 │   └── setup-globals.js  # Test setup for Node.js
@@ -130,7 +135,7 @@ sigil/
 1. **Compiler Pipeline**: Parse TSX → Scope analysis → Strip types → JSX transform → Code gen → Import injection
 2. **Reactivity**: Signals track subscribers during effect execution, enabling automatic dependency tracking
 3. **DOM Diffing**: Keyed reconciliation uses LIS (Longest Increasing Subsequence) algorithm for minimal moves
-4. **UI Components**: Headless design with inline styles, zero external CSS dependencies
+4. **UI Components**: CSS variables, shared styles and native controls
 
 ## Adding UI Components
 
@@ -154,11 +159,14 @@ const ALL_UI_COMPONENTS: &[&str] = &[
 
 3. **Add TypeScript types to `runtime/types.d.ts`**:
 ```typescript
-export interface MyComponentProps {
+declare namespace SigUI {
+interface MyComponentProps {
     variant?: 'primary' | 'secondary';
     style?: string | Record<string, string>;
 }
-export function MyComponent(props: MyComponentProps, ...children: any[]): HTMLElement;
+function MyComponent(props: MyComponentProps, ...children: any[]): HTMLElement;
+}
+declare const MyComponent: typeof SigUI.MyComponent;
 ```
 
 4. **Add tests to `runtime/runtime.test.js`**:
@@ -175,7 +183,7 @@ function test_my_component() {
 
 1. Export from `runtime/runtime.js`
 2. Add type declaration to `runtime/types.d.ts`
-3. Update import injection in `src/compiler.ts` (line with `import { signal, computed, ...`)
+3. Update import injection in `src/compiler.rs` (the `RUNTIME` list)
 
 ### Modifying the Compiler
 

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 DreamSailing
 // SPDX-License-Identifier: MIT
 
+use crate::compiler;
 use anyhow::Result;
 use axum::{
     body::Body,
@@ -15,13 +16,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tower_http::compression::CompressionLayer;
-use crate::compiler;
 
 /// MIME type mapping for static file serving
 fn mime_type_guess(path: &std::path::Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
         Some("html") | Some("htm") => "text/html",
-        Some("js") | Some("mjs") | Some("ts") | Some("tsx") | Some("jsx") => "application/javascript",
+        Some("js") | Some("mjs") | Some("ts") | Some("tsx") | Some("jsx") => {
+            "application/javascript"
+        }
         Some("css") => "text/css",
         Some("json") => "application/json",
         Some("png") => "image/png",
@@ -46,27 +48,6 @@ struct CacheEntry {
 
 pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
     let src_dir = root_dir.join("src");
-    
-    // Locate runtime files relative to the binary
-    // Binary is at target/release/sig, runtime is at project_root/runtime/
-    let project_root = std::env::current_exe()
-        .ok()
-        .and_then(|p| {
-            let target = p.parent()?.parent()?.parent()?;
-            Some(target.to_path_buf())
-        });
-    
-    let runtime_path = project_root
-        .as_ref()
-        .map(|p| p.join("runtime/runtime.js"))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join("runtime/runtime.js"));
-    
-    let ui_path = project_root
-        .as_ref()
-        .map(|p| p.join("runtime/ui.js"))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join("runtime/ui.js"));
 
     // File watcher broadcast channel
     let (reload_tx, _) = broadcast::channel::<()>(16);
@@ -101,18 +82,22 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
     let watch_src_clone = src_dir.clone();
     let cache_clone = cache.clone();
     tokio::spawn(async move {
-        use notify::{RecommendedWatcher, RecursiveMode, Watcher, Event};
+        use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
         let watch_prefix = watch_src_clone.clone();
         let mut watcher = match RecommendedWatcher::new(
             move |res: Result<Event, notify::Error>| {
                 if let Ok(event) = res {
                     for path in &event.paths {
-                        if path.extension().is_some_and(|e| e == "tsx" || e == "ts" || e == "js") {
+                        if path
+                            .extension()
+                            .is_some_and(|e| e == "tsx" || e == "ts" || e == "js")
+                        {
                             // Only invalidate the specific changed file
                             if let Ok(relative) = path.strip_prefix(&watch_prefix) {
                                 let key = relative.to_string_lossy().replace('\\', "/");
                                 // C3 fix: Handle poisoned mutex
-                                let mut cache = cache_clone.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut cache =
+                                    cache_clone.lock().unwrap_or_else(|e| e.into_inner());
                                 if cache.remove(&key).is_some() {
                                     println!("♻️  Cache invalidated: {}", key);
                                 }
@@ -175,7 +160,16 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
         let canonical_src = canonical_src_dir_clone.clone();
         let c = cache_clone2.clone();
         async move {
-            let full_path = canonical_src.join(&file);
+            let mut full_path = canonical_src.join(&file);
+            if !full_path.exists() && file.ends_with(".js") {
+                for ext in ["tsx", "ts", "jsx"] {
+                    let candidate = full_path.with_extension(ext);
+                    if candidate.is_file() {
+                        full_path = candidate;
+                        break;
+                    }
+                }
+            }
 
             // Security: Prevent path traversal attacks
             // Canonicalize path and verify the result is within src_dir
@@ -241,15 +235,25 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
             // Compile
             let file_key = file.clone();
             let etag_key = etag.clone();
-            let module_path = file_key.clone();
+            let module_path = canonical_path
+                .strip_prefix(&*canonical_src)
+                .unwrap()
+                .to_path_buf();
             let result = tokio::task::spawn_blocking(move || {
                 compiler::transform_tsx_at_path(&source, std::path::Path::new(&module_path))
-            }).await;
+            })
+            .await;
 
             match result {
                 Ok(Ok(compiled)) => {
                     // Store in cache (only JS, source map is inlined)
-                    c.lock().unwrap_or_else(|e| e.into_inner()).insert(file_key, CacheEntry { js: compiled.js.clone(), etag: etag_key });
+                    c.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                        file_key,
+                        CacheEntry {
+                            js: compiled.js.clone(),
+                            etag: etag_key,
+                        },
+                    );
                     Response::builder()
                         .header(header::CONTENT_TYPE, "application/javascript")
                         .header(header::CACHE_CONTROL, "no-cache")
@@ -271,43 +275,10 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
         }
     });
 
-    // Serve runtime file
-    let runtime_route = get(move || {
-        let path = runtime_path.clone();
-        async move {
-            match std::fs::read_to_string(path) {
-                Ok(code) => Response::builder()
-                    .header(header::CONTENT_TYPE, "application/javascript")
-                    .header(header::CACHE_CONTROL, "no-cache")
-                    .body(Body::from(code))
-                    .expect("response build failed"),
-                Err(e) => Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .header(header::CONTENT_TYPE, "text/plain")
-                    .body(Body::from(format!("Runtime not found: {}", e)))
-                    .expect("response build failed"),
-            }
-        }
-    });
-
-    // Serve UI file
-    let ui_route = get(move || {
-        let path = ui_path.clone();
-        async move {
-            match std::fs::read_to_string(path) {
-                Ok(code) => Response::builder()
-                    .header(header::CONTENT_TYPE, "application/javascript")
-                    .header(header::CACHE_CONTROL, "no-cache")
-                    .body(Body::from(code))
-                    .expect("response build failed"),
-                Err(e) => Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .header(header::CONTENT_TYPE, "text/plain")
-                    .body(Body::from(format!("UI library not found: {}", e)))
-                    .expect("response build failed"),
-            }
-        }
-    });
+    let javascript =
+        |source: &'static str| ([(header::CONTENT_TYPE, "application/javascript")], source);
+    let runtime_route = get(move || async move { javascript(crate::RUNTIME_JS) });
+    let ui_route = get(move || async move { javascript(crate::UI_JS) });
 
     let app = Router::new()
         .route("/@runtime", runtime_route)
@@ -319,7 +290,15 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
             let canonical_root = canonical_root_dir.clone();
             async move {
                 let path = req.uri().path().trim_start_matches('/');
-                if path.is_empty() {
+                let navigation = req
+                    .headers()
+                    .get(header::ACCEPT)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|s| s.contains("text/html"));
+                if path.is_empty()
+                    || path == "index.html"
+                    || (navigation && !root.join("public").join(path).is_file())
+                {
                     // Serve index.html for root
                     let full_path = root.join("index.html");
                     match std::fs::read_to_string(&full_path) {
@@ -335,7 +314,7 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
                             .expect("response build failed"),
                     }
                 } else {
-                    let full_path = root.join(path);
+                    let full_path = root.join("public").join(path);
                     // Security: prevent path traversal
                     let canonical_path = match full_path.canonicalize() {
                         Ok(p) => p,
@@ -347,7 +326,7 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
                                 .expect("response build failed");
                         }
                     };
-                    if !canonical_path.starts_with(&*canonical_root) {
+                    if !canonical_path.starts_with(canonical_root.join("public")) {
                         return Response::builder()
                             .status(StatusCode::FORBIDDEN)
                             .header(header::CONTENT_TYPE, "text/plain")
@@ -387,15 +366,23 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
         match tokio::net::TcpListener::bind(format!("127.0.0.1:{}", bind_port)).await {
             Ok(listener) => break listener,
             Err(e) if bind_port < port + max_attempts => {
-                eprintln!("⚠️  Port {} is in use: {}, trying {}...", bind_port, e, bind_port + 1);
+                eprintln!(
+                    "⚠️  Port {} is in use: {}, trying {}...",
+                    bind_port,
+                    e,
+                    bind_port + 1
+                );
                 bind_port += 1;
             }
             Err(e) => return Err(e.into()),
         }
     };
-    
+
     if bind_port != port {
-        println!("✅ Ready! Open http://localhost:{} (auto-selected)", bind_port);
+        println!(
+            "✅ Ready! Open http://localhost:{} (auto-selected)",
+            bind_port
+        );
     } else {
         println!("✅ Ready! Open http://localhost:{}", port);
     }

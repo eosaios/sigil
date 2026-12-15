@@ -4,11 +4,44 @@
 use swc_core::ecma::ast::*;
 use swc_core::ecma::visit::{Fold, FoldWith};
 
-pub struct JsxVisitor;
+pub struct JsxVisitor {
+    pub element: String,
+    pub fragment: String,
+}
+
+// Preserve the spaces touching inline elements. Only remove indentation around line breaks.
+fn jsx_text(text: &str) -> String {
+    let lines: Vec<_> = text.split('\n').collect();
+    let mut parts = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let mut part = line.trim_end_matches('\r');
+        if i != 0 {
+            part = part.trim_start_matches([' ', '\t']);
+        }
+        if i + 1 != lines.len() {
+            part = part.trim_end_matches([' ', '\t']);
+        }
+        if !part.is_empty() {
+            parts.push(part);
+        }
+    }
+    parts.join(" ")
+}
 
 impl JsxVisitor {
-    pub fn new() -> Self {
-        Self
+    pub fn new(source: &str) -> Self {
+        // A prop called h (height) must not capture the compiler's element helper.
+        let fresh = |base: &str| {
+            let mut name = base.to_owned();
+            while source.contains(&name) {
+                name.push('_');
+            }
+            name
+        };
+        Self {
+            element: fresh("__sigil_h"),
+            fragment: fresh("__sigil_Fragment"),
+        }
     }
 
     fn transform_jsx_element(&mut self, el: JSXElement) -> Expr {
@@ -35,34 +68,28 @@ impl JsxVisitor {
                     })))
                 }
             }
-            JSXElementName::JSXMemberExpr(member) => {
-                Box::new(self.jsx_member_to_expr(member))
-            }
-            JSXElementName::JSXNamespacedName(_) => {
-                Box::new(Expr::Lit(Lit::Str(Str {
-                    value: "UnknownComponent".into(),
-                    span: el.span,
-                    raw: None,
-                })))
-            }
+            JSXElementName::JSXMemberExpr(member) => Box::new(self.jsx_member_to_expr(member)),
+            JSXElementName::JSXNamespacedName(_) => Box::new(Expr::Lit(Lit::Str(Str {
+                value: "UnknownComponent".into(),
+                span: el.span,
+                raw: None,
+            }))),
         };
 
-        // Extract Props - separate regular props and spread props
+        // Preserve source order, including spread attributes.
         let mut regular_props: Vec<PropOrSpread> = Vec::new();
-        let mut spread_exprs: Vec<Box<Expr>> = Vec::new();
 
         for attr in &el.opening.attrs {
             match attr {
                 JSXAttrOrSpread::JSXAttr(a) => {
                     if let JSXAttrName::Ident(ident) = &a.name {
                         let key_str = ident.sym.to_string();
-                        
-                        // Skip the special "key" prop - it's for diffing, not for components
-                        if key_str == "key" {
-                            continue;
-                        }
-                        
-                        let key = PropName::Ident(Ident::new(key_str.into(), a.span));
+
+                        let key = PropName::Str(Str {
+                            value: key_str.into(),
+                            span: a.span,
+                            raw: None,
+                        });
 
                         let val: Box<Expr> = match &a.value {
                             Some(JSXAttrValue::Lit(Lit::Str(s))) => {
@@ -75,67 +102,33 @@ impl JsxVisitor {
                                     continue;
                                 }
                             }
+                            Some(JSXAttrValue::JSXElement(element)) => {
+                                Box::new(self.transform_jsx_element((**element).clone()))
+                            }
+                            Some(JSXAttrValue::JSXFragment(fragment)) => {
+                                Box::new(self.transform_jsx_fragment(fragment.clone()))
+                            }
                             _ => Box::new(Expr::Lit(Lit::Bool(Bool {
                                 value: true,
                                 span: el.span,
                             }))),
                         };
 
-                        regular_props.push(PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-                            key,
-                            value: val,
-                        }))));
+                        regular_props.push(PropOrSpread::Prop(Box::new(Prop::KeyValue(
+                            KeyValueProp { key, value: val },
+                        ))));
                     }
                 }
                 JSXAttrOrSpread::SpreadElement(spread) => {
-                    spread_exprs.push(spread.expr.clone());
+                    regular_props.push(PropOrSpread::Spread(spread.clone()));
                 }
             }
         }
 
-        // Build merged props object
-        let props_obj: Box<Expr> = if spread_exprs.is_empty() {
-            Box::new(Expr::Object(ObjectLit {
-                span: el.span,
-                props: regular_props,
-            }))
-        } else {
-            // Object.assign({}, ...spreads, { regularProps })
-            let mut args: Vec<ExprOrSpread> = vec![
-                ExprOrSpread {
-                    spread: None,
-                    expr: Box::new(Expr::Object(ObjectLit {
-                        span: el.span,
-                        props: vec![],
-                    })),
-                },
-            ];
-            for expr in &spread_exprs {
-                args.push(ExprOrSpread {
-                    spread: None,
-                    expr: expr.clone(),
-                });
-            }
-            if !regular_props.is_empty() {
-                args.push(ExprOrSpread {
-                    spread: None,
-                    expr: Box::new(Expr::Object(ObjectLit {
-                        span: el.span,
-                        props: regular_props,
-                    })),
-                });
-            }
-            Box::new(Expr::Call(CallExpr {
-                span: el.span,
-                callee: Callee::Expr(Box::new(Expr::Member(MemberExpr {
-                    span: el.span,
-                    obj: Box::new(Expr::Ident(Ident::new("Object".into(), el.span))),
-                    prop: MemberProp::Ident(Ident::new("assign".into(), el.span)),
-                }))),
-                args,
-                type_args: None,
-            }))
-        };
+        let props_obj = Box::new(Expr::Object(ObjectLit {
+            span: el.span,
+            props: regular_props,
+        }));
 
         // Extract Children
         let children: Vec<ExprOrSpread> = el
@@ -143,7 +136,7 @@ impl JsxVisitor {
             .iter()
             .filter_map(|child| match child {
                 JSXElementChild::JSXText(t) => {
-                    let trimmed = t.raw.trim();
+                    let trimmed = jsx_text(&t.value);
                     if trimmed.is_empty() {
                         None
                     } else {
@@ -167,12 +160,10 @@ impl JsxVisitor {
                         None
                     }
                 }
-                JSXElementChild::JSXSpreadChild(c) => {
-                    Some(ExprOrSpread {
-                        spread: Some(Default::default()),
-                        expr: c.expr.clone(),
-                    })
-                }
+                JSXElementChild::JSXSpreadChild(c) => Some(ExprOrSpread {
+                    spread: Some(Default::default()),
+                    expr: c.expr.clone(),
+                }),
                 JSXElementChild::JSXElement(inner) => {
                     // Recursively transform nested JSX elements
                     let transformed = self.transform_jsx_element((**inner).clone());
@@ -192,127 +183,40 @@ impl JsxVisitor {
             })
             .collect();
 
-        // Build the call expression based on element type
-        if !is_component {
-            // HTML element: h(tag, props, ...children)
-            Expr::Call(CallExpr {
-                span: el.span,
-                callee: Callee::Expr(Box::new(Expr::Ident(Ident::new("h".into(), el.span)))),
-                args: [
-                    vec![
-                        ExprOrSpread { spread: None, expr: tag_expr },
-                        ExprOrSpread { spread: None, expr: props_obj },
-                    ],
-                    children,
-                ].concat(),
-                type_args: None,
-            })
-        } else {
-            // Component: Component(Object.assign(props, { children }))
-            let mut final_props: Vec<Box<Expr>> = spread_exprs.to_vec();
-            final_props.push(props_obj.clone());
-
-            let merged_props: Box<Expr> = if final_props.len() == 1 {
-                final_props.into_iter().next().unwrap()
-            } else {
-                let mut args: Vec<ExprOrSpread> = vec![
+        // A single calling convention preserves keys, ordered spreads and variadic children.
+        Expr::Call(CallExpr {
+            span: el.span,
+            callee: Callee::Expr(Box::new(Expr::Ident(Ident::new(
+                self.element.clone().into(),
+                el.span,
+            )))),
+            args: [
+                vec![
                     ExprOrSpread {
                         spread: None,
-                        expr: Box::new(Expr::Object(ObjectLit {
-                            span: el.span,
-                            props: vec![],
-                        })),
+                        expr: tag_expr,
                     },
-                ];
-                for expr in final_props {
-                    args.push(ExprOrSpread {
+                    ExprOrSpread {
                         spread: None,
-                        expr,
-                    });
-                }
-                Box::new(Expr::Call(CallExpr {
-                    span: el.span,
-                    callee: Callee::Expr(Box::new(Expr::Member(MemberExpr {
-                        span: el.span,
-                        obj: Box::new(Expr::Ident(Ident::new("Object".into(), el.span))),
-                        prop: MemberProp::Ident(Ident::new("assign".into(), el.span)),
-                    }))),
-                    args,
-                    type_args: None,
-                }))
-            };
-
-            // Add children to props
-            if !children.is_empty() {
-                if let Expr::Call(_) = &*merged_props {
-                    // For Object.assign result, we need to add children separately
-                    // This is handled by wrapping in another Object.assign
-                    let children_expr: Box<Expr> = if children.len() == 1 {
-                        children.into_iter().next().unwrap().expr
-                    } else {
-                        Box::new(Expr::Array(ArrayLit {
-                            span: el.span,
-                            elems: children.into_iter().map(Some).collect(),
-                        }))
-                    };
-                    let children_prop = PropOrSpread::Prop(Box::new(Prop::KeyValue(KeyValueProp {
-                        key: PropName::Ident(Ident::new("children".into(), el.span)),
-                        value: children_expr,
-                    })));
-                    // Wrap in another Object.assign
-                    let outer_props = Expr::Object(ObjectLit {
-                        span: el.span,
-                        props: vec![children_prop],
-                    });
-                    let final_merged = Box::new(Expr::Call(CallExpr {
-                        span: el.span,
-                        callee: Callee::Expr(Box::new(Expr::Member(MemberExpr {
-                            span: el.span,
-                            obj: Box::new(Expr::Ident(Ident::new("Object".into(), el.span))),
-                            prop: MemberProp::Ident(Ident::new("assign".into(), el.span)),
-                        }))),
-                        args: vec![
-                            ExprOrSpread { spread: None, expr: merged_props },
-                            ExprOrSpread { spread: None, expr: Box::new(outer_props) },
-                        ],
-                        type_args: None,
-                    }));
-                    Expr::Call(CallExpr {
-                        span: el.span,
-                        callee: Callee::Expr(tag_expr),
-                        args: vec![ExprOrSpread { spread: None, expr: final_merged }],
-                        type_args: None,
-                    })
-                } else {
-                    Expr::Call(CallExpr {
-                        span: el.span,
-                        callee: Callee::Expr(tag_expr),
-                        args: vec![ExprOrSpread { spread: None, expr: merged_props }],
-                        type_args: None,
-                    })
-                }
-            } else {
-                Expr::Call(CallExpr {
-                    span: el.span,
-                    callee: Callee::Expr(tag_expr),
-                    args: vec![ExprOrSpread { spread: None, expr: merged_props }],
-                    type_args: None,
-                })
-            }
-        }
+                        expr: props_obj,
+                    },
+                ],
+                children,
+            ]
+            .concat(),
+            type_args: None,
+        })
     }
 
     fn jsx_member_to_expr(&self, member: &JSXMemberExpr) -> Expr {
         let prop = Ident::new(member.prop.sym.clone(), member.prop.span);
         let span = member.prop.span;
         match &member.obj {
-            JSXObject::Ident(ident) => {
-                Expr::Member(MemberExpr {
-                    span,
-                    obj: Box::new(Expr::Ident(ident.clone())),
-                    prop: MemberProp::Ident(prop),
-                })
-            }
+            JSXObject::Ident(ident) => Expr::Member(MemberExpr {
+                span,
+                obj: Box::new(Expr::Ident(ident.clone())),
+                prop: MemberProp::Ident(prop),
+            }),
             JSXObject::JSXMemberExpr(inner) => {
                 let inner_expr = self.jsx_member_to_expr(inner);
                 Expr::Member(MemberExpr {
@@ -330,7 +234,7 @@ impl JsxVisitor {
             .iter()
             .filter_map(|child| match child {
                 JSXElementChild::JSXText(t) => {
-                    let trimmed = t.raw.trim();
+                    let trimmed = jsx_text(&t.value);
                     if trimmed.is_empty() {
                         None
                     } else {
@@ -354,12 +258,10 @@ impl JsxVisitor {
                         None
                     }
                 }
-                JSXElementChild::JSXSpreadChild(c) => {
-                    Some(ExprOrSpread {
-                        spread: Some(Default::default()),
-                        expr: c.expr.clone(),
-                    })
-                }
+                JSXElementChild::JSXSpreadChild(c) => Some(ExprOrSpread {
+                    spread: Some(Default::default()),
+                    expr: c.expr.clone(),
+                }),
                 JSXElementChild::JSXElement(inner) => {
                     let transformed = self.transform_jsx_element((**inner).clone());
                     Some(ExprOrSpread {
@@ -393,7 +295,10 @@ impl JsxVisitor {
 
         Expr::Call(CallExpr {
             span: frag.span,
-            callee: Callee::Expr(Box::new(Expr::Ident(Ident::new("Fragment".into(), frag.span)))),
+            callee: Callee::Expr(Box::new(Expr::Ident(Ident::new(
+                self.fragment.clone().into(),
+                frag.span,
+            )))),
             args: vec![ExprOrSpread {
                 spread: None,
                 expr: Box::new(props_obj),
@@ -405,26 +310,10 @@ impl JsxVisitor {
 
 impl Fold for JsxVisitor {
     fn fold_expr(&mut self, e: Expr) -> Expr {
-        // Handle JSX fragment
-        if let Expr::JSXFragment(frag) = e {
-            return self.transform_jsx_fragment(frag);
+        match e.fold_children_with(self) {
+            Expr::JSXElement(el) => self.transform_jsx_element(*el),
+            Expr::JSXFragment(frag) => self.transform_jsx_fragment(frag),
+            other => other,
         }
-
-        // Handle JSX element
-        let e = e.fold_children_with(self);
-        if let Expr::JSXElement(el) = e {
-            return self.transform_jsx_element(*el);
-        }
-        e
-    }
-
-    fn fold_jsx_element(&mut self, el: JSXElement) -> JSXElement {
-        // Prevent double processing
-        el
-    }
-
-    fn fold_jsx_fragment(&mut self, frag: JSXFragment) -> JSXFragment {
-        // Prevent double processing
-        frag
     }
 }

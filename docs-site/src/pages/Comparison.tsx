@@ -490,7 +490,7 @@ export const ComparisonPage = defineComponent(() => {
                     h('ul', { style: 'font-size: 13px; color: #166534; line-height: 1.8; padding-left: 16px; margin: 0;' },
                         h('li', {}, '读写分离，无需理解闭包'),
                         h('li', {}, '自动追踪，无需维护依赖'),
-                        h('li', {}, '直接 DOM，无需理解 diff'),
+                        h('li', {}, '真实 DOM 协调，列表使用稳定键'),
                         h('li', {}, '零配置，无需构建工具知识'),
                         h('li', {}, '内联样式，无需 CSS 知识')
                     )

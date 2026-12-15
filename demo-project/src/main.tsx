@@ -11,7 +11,7 @@ const USERS = [
 ];
 
 // Component: User Row — uses h() to call UI components (standard pattern)
-const UserRow = defineComponent((user: any) => () => {
+const UserRow = defineComponent(({ user }: { user: typeof USERS[number] }) => () => {
     const statusMap: Record<string, { variant: string; label: string }> = {
         active: { variant: 'success', label: 'Active' },
         inactive: { variant: 'danger', label: 'Inactive' },
@@ -104,7 +104,7 @@ const App = defineComponent(() => {
                         filteredUsers.get().length === 0
                             ? h(EmptyState, {}, '没有找到匹配的用户')
                             : h(Flex, { direction: 'column' },
-                                ...filteredUsers.get().map(u => h(UserRow, { user: u }))
+                                ...filteredUsers.get().map(u => h(UserRow, { user: u, key: u.id }))
                             )
                     )
                 )

@@ -4,87 +4,48 @@
 // Sigil Framework Runtime — v0.1.0
 
 let currentEffect = null;
-const trackingStack = [];
-
-// Lifecycle hooks
 let currentComponent = null;
+let currentBoundary = null;
+let batching = false;
+let scheduled = false;
+const pending = new Set();
 
-// Batch update mechanism
-let isBatching = false;
-let batchQueue = [];
-let batchSet = new Set();  // O(1) dedup
-let batchScheduled = false;
-
-export function batch(fn) {
-    if (isBatching) {
-        return fn();
-    }
-    
-    isBatching = true;
-    var prevQueue = batchQueue;
-    var prevSet = batchSet;
-    batchQueue = [];
-    batchSet = new Set();
-    
+function flush() {
+    if (batching) return;
+    scheduled = false;
+    batching = true;
     try {
-        fn();
-        // Flush all queued effects, including any added during flush
-        while (batchQueue.length > 0) {
-            var currentQueue = batchQueue;
-            batchQueue = [];
-            for (var i = 0; i < currentQueue.length; i++) {
-                try {
-                    currentQueue[i]();
-                } catch (e) {
-                    devWarn('Error in batched effect: ' + e.message);
-                }
+        const runs = new Map();
+        for (const run of pending) {
+            pending.delete(run);
+            const count = (runs.get(run) || 0) + 1;
+            if (count > 100) {
+                devWarn('Reactive cycle stopped');
+                continue;
             }
+            runs.set(run, count);
+            try { run(); } catch (error) { console.error('[Sigil] effect', error); }
         }
     } finally {
-        isBatching = false;
-        batchQueue = prevQueue;
-        batchSet = prevSet;
+        batching = false;
     }
 }
 
-function scheduleEffect(effectFn) {
-    if (isBatching) {
-        // O(1) dedup using Set
-        if (!batchSet.has(effectFn)) {
-            batchSet.add(effectFn);
-            batchQueue.push(effectFn);
-        }
-    } else if (!batchScheduled) {
-        batchScheduled = true;
-        batchQueue = [effectFn];
-        batchSet = new Set([effectFn]);
-        queueMicrotask(function() {
-            var queue = batchQueue;
-            batchQueue = [];
-            batchSet = new Set();
-            // Flush all queued effects, including any added during flush
-            while (queue.length > 0) {
-                for (var i = 0; i < queue.length; i++) {
-                    try {
-                        queue[i]();
-                    } catch (e) {
-                        devWarn('Error in async effect: ' + e.message);
-                    }
-                }
-                // Check if new effects were queued during flush
-                if (batchQueue.length === 0) break;
-                queue = batchQueue;
-                batchQueue = [];
-                batchSet = new Set();
-            }
-            batchScheduled = false;
-        });
-    } else {
-        // Already scheduled, just add to queue with dedup
-        if (!batchSet.has(effectFn)) {
-            batchSet.add(effectFn);
-            batchQueue.push(effectFn);
-        }
+export function batch(fn) {
+    if (batching) return fn();
+    batching = true;
+    try { return fn(); } finally {
+        batching = false;
+        flush();
+    }
+}
+
+function scheduleEffect(run) {
+    if (run.sync) return run();
+    pending.add(run);
+    if (!batching && !scheduled) {
+        scheduled = true;
+        queueMicrotask(flush);
     }
 }
 
@@ -122,14 +83,8 @@ export function signal(initialValue) {
         _subs: subscribers,
         get() {
             if (currentEffect) {
-                const current = trackingStack[trackingStack.length - 1];
-                if (current && !current.dependencies.has(sig)) {
-                    current.dependencies.add(sig);
-                    subscribers.add(current.run);
-                }
-            } else if (DEV_MODE) {
-                // Warn about reading signal outside of component/effect
-                if (arguments.length === 1 && arguments[0] === '__check__') return; // skip
+                currentEffect.dependencies.add(subscribers);
+                subscribers.add(currentEffect);
             }
             return value;
         },
@@ -143,7 +98,7 @@ export function signal(initialValue) {
                 var subs = Array.from(subscribers);
                 for (var i = 0; i < subs.length; i++) {
                     // Skip the currently running effect to prevent re-entrancy
-                    if (currentEffect && subs[i] === currentEffect.run) continue;
+                    if (subs[i] === currentEffect) continue;
                     scheduleEffect(subs[i]);
                 }
             }
@@ -155,145 +110,115 @@ export function signal(initialValue) {
 // --- 2. Computed (readonly, with value-change detection) ---
 export function computed(getter) {
     const result = signal();
-    let isComputing = false;
-    let firstRun = true;
-
-    effect(() => {
-        if (isComputing) {
-            devWarn('Circular dependency detected in computed — this may cause infinite recursion');
-            return;
-        }
-        isComputing = true;
-        try {
-            const newValue = getter();
-            if (firstRun || !Object.is(result._last, newValue)) {
-                result._last = newValue;
-                result.set(newValue);
-                firstRun = false;
-            }
-        } finally {
-            isComputing = false;
-        }
-    });
-    const computedSig = {
-        get: () => result.get(),
+    // Store failures like values so other subscribers are notified and views can recover.
+    const failed = Symbol('failed');
+    const dispose = effect(() => {
+        let value;
+        try { value = getter(); } catch (error) { value = { [failed]: true, error }; }
+        result.set(value);
+    }, { sync: true, derived: true });
+    return {
+        get() {
+            const value = result.get();
+            if (value?.[failed]) throw value.error;
+            return value;
+        },
+        dispose,
         _isComputed: true,
-        set: () => {
-            devWarn('Attempting to set a computed signal — computed values are read-only. Use a regular signal instead.');
-            if (DEV_MODE) {
-                throw new Error('[Sigil] Computed signals are read-only');
-            }
+        set() {
+            if (DEV_MODE) throw new Error('[Sigil] Computed signals are read-only');
         }
     };
-    return computedSig;
 }
 
-// --- 3. Effect with cleanup ---
-export function effect(fn, opts) {
-    const effectContext = { cleanup: null, subscribers: new Set(), _internal: opts && opts._internal };
-    let firstRun = true;
-    let disposed = false;
-    const run = () => {
-        if (disposed) return;
-        if (effectContext.cleanup) {
-            try { effectContext.cleanup(); } catch(e) {
-                devWarn('Error in effect cleanup: ' + e.message);
-            }
-            effectContext.cleanup = null;
-        }
-        // Clear old subscriber tracking for this run
-        effectContext.subscribers.forEach(sig => {
-            if (sig._subs) sig._subs.delete(run);
-        });
-        effectContext.subscribers.clear();
+function drain(callbacks) {
+    for (const callback of callbacks.splice(0).reverse()) {
+        try { callback(); } catch (error) { console.error('[Sigil] cleanup', error); }
+    }
+}
 
-        const savedEffect = currentEffect;
-        currentEffect = { run, cleanup: null };
-        trackingStack.push({ dependencies: new Set(), run });
-        try {
-            const result = fn((cleanupFn) => { effectContext.cleanup = cleanupFn; });
-            if (typeof result === 'function') {
-                effectContext.cleanup = result;
-            }
-        } finally {
-            // Track which signals this effect subscribed to
-            const ctx = trackingStack[trackingStack.length - 1];
-            if (ctx) {
-                ctx.dependencies.forEach(sig => {
-                    effectContext.subscribers.add(sig);
-                });
-            }
-            
-            // Check for no dependencies warning BEFORE popping
-            // Skip internal effects (used by defineComponent's reactivity loop)
-            if (firstRun && DEV_MODE && !effectContext._internal) {
-                firstRun = false;
-                const currentCtx = trackingStack[trackingStack.length - 1];
-                if (currentCtx && currentCtx.dependencies.size === 0) {
-                    devWarn('Effect has no dependencies — it will only run once. Use signal.get() inside the effect to create reactive dependencies.');
-                }
-            }
-            
-            trackingStack.pop();
-            currentEffect = savedEffect;
-        }
-    };
-    run();
-    return () => {
+export function effect(fn, opts = {}) {
+    const cleanups = [];
+    let disposed = false;
+    function clear() {
+        for (const subscribers of run.dependencies) subscribers.delete(run);
+        run.dependencies.clear();
+        drain(cleanups);
+    }
+    function dispose() {
         if (disposed) return;
         disposed = true;
-        // Unsubscribe from all signal subscribers
-        effectContext.subscribers.forEach(sig => {
-            if (sig._subs) sig._subs.delete(run);
-        });
-        effectContext.subscribers.clear();
-        if (effectContext.cleanup) {
-            try { effectContext.cleanup(); } catch(e) {
-                devWarn('Error in effect dispose: ' + e.message);
-            }
-            effectContext.cleanup = null;
+        pending.delete(run);
+        clear();
+    }
+    function run() {
+        if (disposed) return;
+        const previous = currentEffect;
+        currentEffect = null;
+        try {
+            clear();
+            currentEffect = run;
+            const result = fn(callback => cleanups.push(callback));
+            if (typeof result === 'function') cleanups.push(result);
+        } finally {
+            currentEffect = previous;
+            if (disposed) clear();
         }
-    };
+    }
+    run.dependencies = new Set();
+    run.sync = opts.sync;
+    run.view = opts.view;
+    run.own = child => cleanups.push(child);
+    try { run(); } catch (error) { dispose(); throw error; }
+    if (currentEffect && !currentEffect.view && !opts.node) {
+        // Nested effects belong to this invocation, even on later parent runs.
+        currentEffect.own(dispose);
+    } else if (currentComponent && !opts.node) {
+        currentComponent.onUnmountCallbacks.push(dispose);
+        if (!opts.derived) currentComponent.abandoned.push(dispose);
+    }
+    return dispose;
 }
 
-// --- Watch (like Vue's watch) ---
-export function watch(source, callback, options) {
-    options = options || {};
-    const immediate = options.immediate || false;
-    let oldValue;
-    let getter;
-    let skipFirstCallback = immediate;
-
-    if (Array.isArray(source)) {
-        getter = function() {
-            return source.map(function(s) {
-                return typeof s.get === 'function' ? s.get() : s;
-            });
-        };
-    } else if (typeof source.get === 'function') {
-        getter = function() { return source.get(); };
-    } else if (typeof source === 'function') {
-        getter = source;
-    } else {
-        devWarn('Invalid watch source');
-        return function() {};
-    }
-
-    if (immediate) {
-        oldValue = getter();
-        if (callback) callback(oldValue, undefined);
-    }
-
-    return effect(function() {
-        var newValue = getter();
-        if (callback) {
-            if (skipFirstCallback) {
-                skipFirstCallback = false;
-            } else {
-                callback(newValue, oldValue);
-            }
+// Only the latest request may publish a result, even if the loader ignores abort.
+export function resource(source, load) {
+    const state = signal({ status: 'loading' });
+    const revision = signal(0);
+    let generation = 0;
+    const dispose = effect(cleanup => {
+        revision.get();
+        let key;
+        try { key = source(); }
+        catch (error) {
+            state.set({ status: 'error', error });
+            return;
         }
-        oldValue = newValue;
+        const controller = new AbortController();
+        const id = ++generation;
+        cleanup(() => controller.abort());
+        state.set({ status: 'loading' });
+        const publish = next => {
+            if (id === generation && !controller.signal.aborted) state.set(next);
+        };
+        Promise.resolve().then(() => {
+            if (!controller.signal.aborted) return load(key, controller.signal);
+        }).then(value => publish({ status: 'ready', value }), error => publish({ status: 'error', error }));
+    }, { sync: true });
+    return { get: state.get, reload: () => revision.set(revision.get() + 1), dispose };
+}
+
+export function watch(source, callback, options = {}) {
+    const read = s => typeof s === 'function' ? s() : s.get();
+    let first = true, previous;
+    return effect(() => {
+        const value = Array.isArray(source) ? source.map(read) : read(source);
+        const saved = currentEffect;
+        currentEffect = null;
+        try {
+            if (options.immediate || !first) callback(value, previous);
+            previous = value;
+            first = false;
+        } finally { currentEffect = saved; }
     });
 }
 
@@ -346,97 +271,99 @@ export function memo(fn) {
 }
 
 // --- 4. defineComponent ---
+// One observer per document body. Moving a live node is not an unmount.
+const observed = new WeakSet();
+function observeRemovals() {
+    const body = document.body;
+    if (!body || observed.has(body)) return;
+    observed.add(body);
+    new MutationObserver(records => {
+        for (const record of records) {
+            for (const node of record.removedNodes) {
+                if (!node.isConnected) cleanupNodeEffects(node);
+            }
+        }
+    }).observe(body, { childList: true, subtree: true });
+}
+
+export function unmount(node) {
+    cleanupNodeEffects(node);
+    if (node.parentNode) node.parentNode.removeChild(node);
+}
+
 export function defineComponent(componentFn) {
     return function render(props) {
         const container = document.createElement('span');
         container.style.display = 'contents';
-        let oldEl = null;
-
-        // Set up lifecycle context
-        const lifecycleCtx = { onMountCallbacks: [], onUnmountCallbacks: [] };
-        const savedComponent = currentComponent;
-        currentComponent = lifecycleCtx;
-
-        const innerFn = componentFn(props);
-        const newEl = innerFn();
-        container.appendChild(newEl);
-        oldEl = newEl;
-
-        // Restore previous component context
-        currentComponent = savedComponent;
-
-        // Call onMount callbacks after first render
-        for (var i = 0; i < lifecycleCtx.onMountCallbacks.length; i++) {
-            try { lifecycleCtx.onMountCallbacks[i](); } catch(e) {
-                devWarn('Error in onMount: ' + e.message);
-            }
-        }
-
-        const dispose = effect(() => {
-            const updatedEl = innerFn();
-            diff(oldEl, updatedEl);
-        }, { _internal: true });
-
-        // Observe document.body with subtree:true to catch removal at any depth
-        const observer = new MutationObserver((mutations) => {
-            for (const mutation of mutations) {
-                for (const removed of mutation.removedNodes) {
-                    if (removed === container || containsNode(removed, container)) {
-                        // Call onUnmount callbacks
-                        for (var j = 0; j < lifecycleCtx.onUnmountCallbacks.length; j++) {
-                            try { lifecycleCtx.onUnmountCallbacks[j](); } catch(e) {
-                                devWarn('Error in onUnmount: ' + e.message);
-                            }
-                        }
-                        dispose();
-                        observer.disconnect();
-                        return;
+        const scope = { onMountCallbacks: [], onUnmountCallbacks: [], abandoned: [] };
+        container._scope = scope;
+        const parent = currentComponent, outer = currentEffect;
+        const boundary = currentBoundary;
+        currentComponent = scope;
+        currentEffect = null;
+        try {
+            const view = componentFn(props);
+            effect(cleanup => {
+                const saved = currentBoundary, owner = currentComponent;
+                currentBoundary = boundary;
+                // Setup lasts until unmount. View effects last only until the next patch.
+                const frame = { onMountCallbacks: [], onUnmountCallbacks: [], abandoned: [] };
+                currentComponent = frame;
+                cleanup(() => drain(frame.onUnmountCallbacks));
+                try {
+                    let next;
+                    try { next = view(); } catch (error) {
+                        drain(frame.abandoned);
+                        // Keep derived dependencies live so a corrected source can recover.
+                        frame.onMountCallbacks.length = 0;
+                        if (!boundary) throw error;
+                        next = boundary(error);
                     }
+                    const root = container.childNodes[0];
+                    if (root) diff(root, next);
+                    else container.appendChild(next);
+                    for (const fn of frame.onMountCallbacks.splice(0)) fn();
+                    frame.abandoned.length = 0;
+                } finally {
+                    drain(frame.abandoned);
+                    currentComponent = owner;
+                    currentBoundary = saved;
                 }
-            }
-        });
-        observer.observe(document.body, { childList: true, subtree: true });
-
-        return container;
+            }, { view: true });
+            observeRemovals();
+            for (const fn of scope.onMountCallbacks.splice(0)) fn();
+            scope.abandoned.length = 0;
+            parent?.abandoned.push(() => cleanupNodeEffects(container));
+            return container;
+        } catch (error) {
+            drain(scope.abandoned);
+            cleanupNodeEffects(container);
+            throw error;
+        } finally {
+            currentComponent = parent;
+            currentEffect = outer;
+        }
     };
 }
 
-// --- 5. Keyed DOM diff/patch ---
-function containsNode(parent, child) {
-    while (child) {
-        if (child === parent) return true;
-        child = child.parentNode;
+function releaseBindings(node) {
+    if (node._bindings) drain(node._bindings.disposers);
+    for (const {event, handler} of node._eventListeners || []) {
+        node.removeEventListener(event, handler);
     }
-    return false;
+    if (node._eventListeners) node._eventListeners = undefined;
 }
 
 function cleanupNodeEffects(node) {
-    if (node._signalEffects && Array.isArray(node._signalEffects)) {
-        for (var i = 0; i < node._signalEffects.length; i++) {
-            try { node._signalEffects[i](); } catch(e) {}
-        }
-        node._signalEffects = [];
-    }
-    if (node._eventListeners && Array.isArray(node._eventListeners)) {
-        for (var j = 0; j < node._eventListeners.length; j++) {
-            var listener = node._eventListeners[j];
-            try { node.removeEventListener(listener.event, listener.handler); } catch(e) {}
-        }
-        node._eventListeners = [];
-    }
-    // Recursively clean child elements that are being replaced
-    for (var k = 0; k < node.childNodes.length; k++) {
-        var child = node.childNodes[k];
-        if (child._signalEffects || child._eventListeners || child.nodeType === 1) {
-            cleanupNodeEffects(child);
-        }
-    }
+    if (node._scope) drain(node._scope.onUnmountCallbacks);
+    releaseBindings(node);
+    for (const child of Array.from(node.childNodes || [])) cleanupNodeEffects(child);
 }
 
 const NODE_KEY = Symbol('_key');
 
 function getKey(node) {
-    return node[NODE_KEY] || null;
+    return node[NODE_KEY] ?? null;
 }
 
 function diff(oldNode, newNode) {
@@ -445,84 +372,38 @@ function diff(oldNode, newNode) {
     const oldKey = getKey(oldNode);
     const newKey = getKey(newNode);
 
-    // If keys differ (or one is keyed and other isn't), replace entirely
-    if (oldKey !== newKey && (oldKey !== null || newKey !== null)) {
-        // Clean up old node's effects before replacing
+    if (oldNode === newNode) return oldNode;
+    // A component owns its own view and subscriptions. Never copy its DOM into another scope.
+    if (oldKey !== newKey || oldNode.tagName !== newNode.tagName || oldNode._scope || newNode._scope) {
         cleanupNodeEffects(oldNode);
-        if (oldNode.parentNode) {
-            oldNode.parentNode.replaceChild(newNode, oldNode);
-        }
-        return;
+        oldNode.parentNode.replaceChild(newNode, oldNode);
+        return newNode;
     }
-
-    // Same key or both unkeyed - check tag
-    if (oldNode.tagName !== newNode.tagName) {
-        // Clean up old node's effects before replacing
-        cleanupNodeEffects(oldNode);
-        if (oldNode.parentNode) {
-            oldNode.parentNode.replaceChild(newNode, oldNode);
-        }
-        return;
+    releaseBindings(oldNode);
+    oldNode._bindings = newNode._bindings;
+    if (oldNode._bindings) oldNode._bindings.target = oldNode;
+    for (const {event, handler} of newNode._eventListeners || []) {
+        oldNode.addEventListener(event, handler);
     }
-
+    oldNode._eventListeners = newNode._eventListeners;
+    if (oldNode.nodeType === 3) {
+        if (oldNode.textContent !== newNode.textContent) oldNode.textContent = newNode.textContent;
+        return oldNode;
+    }
     // Sync attributes (skip event handlers — they are on the element prototype, not attributes)
     const oldAttrs = oldNode.getAttributeNames();
     const newAttrs = newNode.getAttributeNames();
     oldAttrs.forEach(a => {
+        if (a === 'open' && !newNode._controlled?.has('open') &&
+            ['DIALOG', 'DETAILS'].includes(oldNode.tagName)) return;
         if (!newNode.hasAttribute(a)) oldNode.removeAttribute(a);
     });
     newAttrs.forEach(a => {
-        oldNode.setAttribute(a, newNode.getAttribute(a));
+        if (oldNode.getAttribute(a) !== newNode.getAttribute(a)) oldNode.setAttribute(a, newNode.getAttribute(a));
     });
 
-    // Sync event listeners: remove old, add new
-    if (oldNode._eventListeners && Array.isArray(oldNode._eventListeners)) {
-        for (var li = 0; li < oldNode._eventListeners.length; li++) {
-            var oldL = oldNode._eventListeners[li];
-            try { oldNode.removeEventListener(oldL.event, oldL.handler); } catch(e) {}
-        }
-        oldNode._eventListeners = [];
-    }
-    if (newNode._eventListeners && Array.isArray(newNode._eventListeners)) {
-        // Copy listeners from newNode to oldNode so future diffs can clean them up
-        oldNode._eventListeners = newNode._eventListeners.slice();
-        for (var lj = 0; lj < oldNode._eventListeners.length; lj++) {
-            var newL = oldNode._eventListeners[lj];
-            try { oldNode.addEventListener(newL.event, newL.handler); } catch(e) {}
-        }
-    }
-
-    // Sync signal effects: dispose old, transfer new
-    if (oldNode._signalEffects && Array.isArray(oldNode._signalEffects)) {
-        for (var si = 0; si < oldNode._signalEffects.length; si++) {
-            try { oldNode._signalEffects[si](); } catch(e) {}
-        }
-        oldNode._signalEffects = [];
-    }
-    if (newNode._signalEffects && Array.isArray(newNode._signalEffects)) {
-        oldNode._signalEffects = newNode._signalEffects.slice();
-    }
-
-    // Checkbox state sync — only sync if checked was explicitly set
-    if (oldNode.tagName === 'INPUT' && oldNode.type === 'checkbox' && newNode._checkedExplicit) {
-        if (oldNode.checked !== newNode.checked) {
-            oldNode.checked = newNode.checked;
-        }
-    }
-
-    // Input value sync
-    if (oldNode.tagName === 'INPUT' || oldNode.tagName === 'TEXTAREA') {
-        if (newNode.value !== undefined && oldNode.value !== newNode.value) {
-            oldNode.value = newNode.value;
-        }
-    }
-
-    // Select value sync
-    if (oldNode.tagName === 'SELECT') {
-        if (newNode.selectedIndex !== undefined && oldNode.selectedIndex !== newNode.selectedIndex) {
-            oldNode.selectedIndex = newNode.selectedIndex;
-        }
-    }
+    // Moving candidate <option> nodes can change the candidate's selection.
+    const controlled = Array.from(newNode._controlled || [], key => [key, newNode[key]]);
 
     // Reconcile children
     const oldChildren = [...oldNode.childNodes];
@@ -530,7 +411,9 @@ function diff(oldNode, newNode) {
 
     const allKeyed = newChildren.length > 0 && newChildren.every(c => getKey(c) !== null);
 
-    if (allKeyed && oldChildren.length > 0) {
+    if (allKeyed && oldChildren.length > 0 &&
+        new Set(newChildren.map(getKey)).size === newChildren.length &&
+        new Set(oldChildren.map(getKey)).size === oldChildren.length) {
         keyedDiff(oldNode, oldChildren, newChildren);
     } else {
         // Index-based diff
@@ -538,10 +421,8 @@ function diff(oldNode, newNode) {
         for (let i = 0; i < maxLen; i++) {
             if (i < oldChildren.length && i < newChildren.length) {
                 const oc = oldChildren[i], nc = newChildren[i];
-                if (oc.nodeType === 1 && nc.nodeType === 1) diff(oc, nc);
-                else if (oc.nodeType === 3 && nc.nodeType === 3) {
-                    if (oc.textContent !== nc.textContent) oc.textContent = nc.textContent;
-                    // oc stays in DOM with its effects intact; nc is discarded
+                if (oc.nodeType === nc.nodeType) {
+                    diff(oc, nc);
                 } else {
                     cleanupNodeEffects(oc);
                     oldNode.replaceChild(nc, oc);
@@ -554,88 +435,37 @@ function diff(oldNode, newNode) {
             }
         }
     }
+    // Apply controlled state after the options and input type have been patched.
+    for (const [prop, value] of controlled) {
+        if (oldNode[prop] !== value) oldNode[prop] = value;
+    }
+    if (newNode._ref) newNode._ref(oldNode);
+    return oldNode;
 }
 
 function keyedDiff(parent, oldChildren, newChildren) {
-    const oldKeyToIdx = new Map();
-    const oldNodeByKey = new Map();
-    for (let i = 0; i < oldChildren.length; i++) {
-        const key = getKey(oldChildren[i]);
-        if (key !== null) {
-            oldKeyToIdx.set(key, i);
-            oldNodeByKey.set(key, oldChildren[i]);
-        }
+    const positions = new Map(oldChildren.map((node, index) => [getKey(node), index]));
+    const keep = new Set(newChildren.map(getKey));
+    for (const node of oldChildren) {
+        if (!keep.has(getKey(node))) unmount(node);
     }
-
-    const newKeys = newChildren.map(c => getKey(c));
-    const oldKeysSet = new Set(oldKeyToIdx.keys());
-    const newKeysSet = new Set(newKeys);
-
-    // Remove nodes no longer present
-    for (const key of oldKeysSet) {
-        if (!newKeysSet.has(key)) {
-            const oldNode = oldNodeByKey.get(key);
-            if (oldNode && oldNode.parentNode) {
-                oldNode.parentNode.removeChild(oldNode);
-            }
-        }
-    }
-
-    // LIS-based reorder
-    const source = [];
-    const newIdxToOldIdx = [];
-    for (let i = 0; i < newChildren.length; i++) {
-        const key = newKeys[i];
-        const oldIdx = oldKeyToIdx.get(key);
-        if (oldIdx !== undefined) {
-            source.push(oldIdx);
-            newIdxToOldIdx[i] = oldIdx;
-        } else {
-            source.push(-1);
-            newIdxToOldIdx[i] = -1;
-        }
-    }
-
-    const lis = computeLIS(source);
-
-    // Iterate in reverse to avoid live NodeList index shifts from insertBefore/removeChild
+    const source = newChildren.map(node => positions.get(getKey(node)) ?? -1);
+    const stable = new Set(computeLIS(source));
+    let anchor = null;
     for (let i = newChildren.length - 1; i >= 0; i--) {
-        const newChild = newChildren[i];
-        const oldIdx = newIdxToOldIdx[i];
-
-        if (oldIdx === -1) {
-            // New node: insert before the next sibling (or append if last)
-            const nextSibling = newChildren[i + 1];
-            if (nextSibling && nextSibling.parentNode === parent) {
-                parent.insertBefore(newChild, nextSibling);
+        const next = newChildren[i];
+        const live = source[i] < 0 ? next : diff(oldChildren[source[i]], next);
+        if (!stable.has(i)) {
+            if (parent.moveBefore && live.parentNode === parent) {
+                parent.moveBefore(live, anchor);
             } else {
-                parent.appendChild(newChild);
-            }
-        } else {
-            const oldChild = oldNodeByKey.get(newKeys[i]);
-            diff(oldChild, newChild);
-
-            if (source[i] === -1) continue;
-
-            const shouldMove = !lis.includes(i);
-            if (shouldMove) {
-                const nextSibling = newChildren[i + 1];
-                if (nextSibling && nextSibling.parentNode === parent) {
-                    parent.insertBefore(oldChild, nextSibling);
-                } else {
-                    parent.appendChild(oldChild);
-                }
+                const focused = document.activeElement;
+                const restore = focused && live.contains(focused);
+                parent.insertBefore(live, anchor);
+                if (restore && document.activeElement !== focused) focused.focus({ preventScroll: true });
             }
         }
-    }
-
-    // Clean up old children that had no key (keyedDiff only processes keyed nodes)
-    for (let j = 0; j < oldChildren.length; j++) {
-        const oldChild = oldChildren[j];
-        if (getKey(oldChild) === null && oldChild.parentNode === parent) {
-            cleanupNodeEffects(oldChild);
-            parent.removeChild(oldChild);
-        }
+        anchor = live;
     }
 }
 
@@ -685,157 +515,111 @@ function computeLIS(arr) {
     const result = [];
     let idx = tailIndices[tails.length - 1];
     while (idx !== -1) {
-        result.unshift(positiveIndices[idx]);
+        result.push(positiveIndices[idx]);
         idx = predecessors[idx];
     }
     return result;
 }
 
 // --- 6. h (HyperScript) ---
+function bind(node, read, apply) {
+    const owner = currentBoundary && currentEffect?.view ? currentEffect : null;
+    observeRemovals();
+    const binding = node._bindings ||= { target: node, disposers: [] };
+    currentComponent?.abandoned.push(() => drain(binding.disposers));
+    let initial = true;
+    const dispose = effect(() => {
+        try { apply(binding.target, read()); }
+        catch (error) {
+            if (!owner) throw error;
+            if (!initial) {
+                // Re-enter the view so its error boundary can replace the failed subtree.
+                scheduleEffect(owner);
+                return;
+            }
+            // The failed binding will be disposed. Let the owner observe recovery.
+            for (const subs of currentEffect.dependencies) {
+                owner.dependencies.add(subs);
+                subs.add(owner);
+            }
+            throw error;
+        }
+    }, { node: true });
+    initial = false;
+    binding.disposers.push(dispose);
+}
+
+const booleanProps = new Set(['disabled','required','readonly','multiple','hidden','autofocus','selected','open','inert','novalidate','formnovalidate','controls','autoplay','loop','muted']);
+
+function applyProp(el, key, value) {
+    const lower = key.toLowerCase();
+    if (key === 'class' || key === 'className') {
+        el.className = value && typeof value === 'object'
+            ? Object.keys(value).filter(k => value[k]).join(' ') : value ?? '';
+    } else if (key === 'style' && value && typeof value === 'object') {
+        el.style.cssText = Object.entries(value).map(([k,v]) =>
+            k.replace(/[A-Z]/g, m => '-' + m.toLowerCase()) + ': ' + v).join('; ');
+    } else if ((key === 'value' && ['INPUT','SELECT','TEXTAREA'].includes(el.tagName)) ||
+        (key === 'open' && ['DIALOG', 'DETAILS'].includes(el.tagName)) ||
+        (key === 'checked' && el.tagName === 'INPUT') || (key === 'selectedIndex' && el.tagName === 'SELECT')) {
+        (el._controlled ||= new Set()).add(key);
+        const next = key === 'checked' || key === 'open' ? Boolean(value) : value ?? '';
+        if (el[key] !== next) el[key] = next;
+    } else if (value == null || (value === false && booleanProps.has(lower))) {
+        el.removeAttribute(key);
+    } else if (['href','src','action','formaction','xlink:href'].includes(lower) &&
+        /^(?:javascript|vbscript|data):/i.test(String(value).replace(/[\u0000-\u0020]/g, ''))) {
+        el.removeAttribute(key);
+    } else if (typeof value !== 'function') {
+        el.setAttribute(key, value);
+    }
+}
+
 export function h(tag, props, ...children) {
     if (typeof tag === 'function') {
-        const componentProps = Object.assign({}, props || {}, { children });
-        return tag(componentProps);
+        const p = { ...props };
+        if (children.length || !('children' in p)) p.children = children;
+        const node = tag(p, ...children);
+        const key = p.key ?? p['data-key'];
+        if (node && key != null) node[NODE_KEY] = key;
+        return node;
     }
-
     const el = document.createElement(tag);
-    const eventListeners = [];
-    const signalEffects = []; // Track effects for cleanup
-
-    if (props) {
-        Object.keys(props).forEach(key => {
-            const value = props[key];
-            if (key === 'className' || key === 'class') {
-                if (typeof value === 'object' && value !== null && value.get && !value._isTemplate) {
-                    el.className = value.get();
-                    const dispose = effect(() => { el.className = value.get(); });
-                    signalEffects.push(dispose);
-                } else if (typeof value === 'string') {
-                    el.className = value;
-                } else if (typeof value === 'object' && value !== null) {
-                    el.className = Object.entries(value).filter(([,v]) => v).map(([k]) => k).join(' ');
-                }
-            } else if (key.startsWith('on') && typeof value === 'function') {
-                el.addEventListener(key.slice(2).toLowerCase(), value);
-                eventListeners.push({ event: key.slice(2).toLowerCase(), handler: value });
-            } else if (key === 'style' && typeof value === 'object' && value !== null) {
-                if (typeof value.get === 'function' && !value._isTemplate) {
-                    var applyStyle = function() {
-                        var s = value.get();
-                        if (typeof s === 'object' && s !== null) {
-                            el.style.cssText = Object.entries(s)
-                                .map(function(entry) { return entry[0].replace(/[A-Z]/g, function(m) { return '-' + m.toLowerCase(); }) + ': ' + entry[1]; })
-                                .join('; ');
-                        }
-                    };
-                    applyStyle();
-                    const dispose = effect(applyStyle);
-                    signalEffects.push(dispose);
-                } else {
-                    el.style.cssText = Object.entries(value)
-                        .map(function(entry) { return entry[0].replace(/[A-Z]/g, function(m) { return '-' + m.toLowerCase(); }) + ': ' + entry[1]; })
-                        .join('; ');
-                }
-            } else if (key === 'value' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
-                el.value = value;
-            } else if (key === 'checked' && el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) {
-                el.checked = value;
-                el._checkedExplicit = true;
-            } else if (key === 'selectedIndex' && el.tagName === 'SELECT') {
-                el.selectedIndex = value;
-            } else if (key === 'data-key') {
-                el[NODE_KEY] = value;
-            } else if (key === 'key') {
-                el[NODE_KEY] = value;
-            } else if ((key === 'ref' || key === 'data-ref') && typeof value === 'function') {
-                value(el);
-            } else if (typeof value === 'object' && value !== null && value.get && !value._isTemplate) {
-                // Reactive attribute (signal) - with effect tracking for cleanup
-                if (key === 'value' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
-                    el.value = value.get();
-                    const dispose = effect(() => {
-                        const v = value.get();
-                        if (document.activeElement !== el) el.value = v;
-                    });
-                    signalEffects.push(dispose);
-                } else if (key === 'value' && el.tagName === 'SELECT') {
-                    el.value = value.get();
-                    const dispose = effect(() => { el.value = value.get(); });
-                    signalEffects.push(dispose);
-                } else {
-                    el.setAttribute(key, value.get());
-                    const dispose = effect(() => el.setAttribute(key, value.get()));
-                    signalEffects.push(dispose);
-                }
-            } else if (value !== undefined && value !== null && typeof value !== 'function') {
-                el.setAttribute(key, value);
-            }
-        });
-    }
-
-    // Store event listeners and effects for potential cleanup
-    if (eventListeners.length > 0) {
-        el._eventListeners = eventListeners;
-    }
-    if (signalEffects.length > 0) {
-        el._signalEffects = signalEffects;
-    }
-
-    children.flat().forEach(child => {
-        if (child === null || child === undefined) return;
-        if (typeof child === 'string' || typeof child === 'number') {
+    for (const child of children.flat(Infinity)) {
+        if (child == null || typeof child === 'boolean') continue;
+        if (child instanceof Node) el.appendChild(child);
+        else if (child._isTemplate || typeof child.get === 'function') {
+            const text = document.createTextNode('');
+            el.appendChild(text);
+            bind(text, () => child._isTemplate ? child._resolve() : child.get(),
+                (target, value) => { target.textContent = String(value ?? ''); });
+        } else if (typeof child === 'string' || typeof child === 'number') {
             el.appendChild(document.createTextNode(String(child)));
-        } else if (typeof child === 'object' && child !== null && child.get && !child._isTemplate) {
-            const textNode = document.createTextNode(child.get());
-            el.appendChild(textNode);
-            const dispose = effect(() => { textNode.textContent = child.get(); });
-            // Track effect on parent element
-            if (!el._signalEffects) el._signalEffects = [];
-            el._signalEffects.push(dispose);
-        } else if (typeof child === 'object' && child !== null && child._isTemplate) {
-            const tplNode = document.createTextNode(child._resolve());
-            el.appendChild(tplNode);
-            const dispose = effect(() => { tplNode.textContent = child._resolve(); });
-            if (!el._signalEffects) el._signalEffects = [];
-            el._signalEffects.push(dispose);
-        } else if (child instanceof Node) {
-            el.appendChild(child);
         }
-    });
-
+    }
+    const listeners = [];
+    for (const [key, value] of Object.entries(props || {})) {
+        if (key === 'children' || /^srcdoc$/i.test(key)) continue;
+        if (/^on/i.test(key)) {
+            if (typeof value === 'function') {
+                const event = key.slice(2).toLowerCase();
+                el.addEventListener(event, value);
+                listeners.push({ event, handler: value });
+            }
+        } else if (key === 'key' || key === 'data-key') el[NODE_KEY] = value;
+        else if ((key === 'ref' || key === 'data-ref') && typeof value === 'function') el._ref = value;
+        else if (typeof value?.get === 'function') {
+            bind(el, () => value.get(), (target, next) => applyProp(target, key, next));
+        } else applyProp(el, key, value);
+    }
+    if (listeners.length) el._eventListeners = listeners;
+    if (el._ref) el._ref(el);
     return el;
 }
 
-// --- 7. Fragment ---
 export function Fragment(props) {
-    const wrapper = document.createElement('span');
-    wrapper.style.display = 'contents';
+    const wrapper = h('span', { style: 'display: contents' }, props?.children);
     wrapper._isFragment = true;
-    const signalEffects = [];
-
-    const children = (props && props.children) || [];
-    children.flat().forEach(child => {
-        if (child === null || child === undefined) return;
-        if (typeof child === 'string' || typeof child === 'number') {
-            wrapper.appendChild(document.createTextNode(String(child)));
-        } else if (typeof child === 'object' && child !== null && child.get && !child._isTemplate) {
-            const textNode = document.createTextNode(child.get());
-            wrapper.appendChild(textNode);
-            const dispose = effect(() => { textNode.textContent = child.get(); });
-            signalEffects.push(dispose);
-        } else if (typeof child === 'object' && child !== null && child._isTemplate) {
-            const tplNode = document.createTextNode(child._resolve());
-            wrapper.appendChild(tplNode);
-            const dispose = effect(() => { tplNode.textContent = child._resolve(); });
-            signalEffects.push(dispose);
-        } else if (child instanceof Node) {
-            wrapper.appendChild(child);
-        }
-    });
-
-    if (signalEffects.length > 0) {
-        wrapper._signalEffects = signalEffects;
-    }
     return wrapper;
 }
 
@@ -846,7 +630,7 @@ export function reactiveTemplate(strings, ...values) {
         _resolve() {
             let result = strings[0];
             for (let i = 0; i < values.length; i++) {
-                result += (typeof values[i].get === 'function' && !values[i]._isTemplate) ? values[i].get() : values[i];
+                result += (typeof values[i]?.get === 'function' && !values[i]._isTemplate) ? values[i].get() : values[i];
                 result += strings[i + 1];
             }
             return result;
@@ -855,202 +639,121 @@ export function reactiveTemplate(strings, ...values) {
 }
 
 // --- 9. Error boundary ---
-export function errorBoundary(fn) {
+export function errorBoundary(fn, fallback = error => h('div', { role: 'alert' }, 'Error: ' + (error?.message ?? String(error)))) {
     return function(...args) {
-        try {
-            return fn(...args);
-        } catch (e) {
-            console.error('[Sigil] Error boundary caught:', e);
-            const el = document.createElement('div');
-            el.style.cssText = 'padding: 20px; background: #fee2e2; border: 1px solid #ef4444; border-radius: 8px; color: #991b1b; font-family: monospace;';
-            el.textContent = 'Error: ' + (e.message || String(e));
-            return el;
-        }
+        const previous = currentBoundary;
+        currentBoundary = fallback;
+        try { return fn(...args); }
+        catch (error) { return fallback(error); }
+        finally { currentBoundary = previous; }
     };
 }
 
 // --- 10. Router ---
-const routerState = {
-    routes: [],
-    currentPath: '',
-    currentParams: {},
-    listeners: new Set(),
-    basePath: '',
-};
+let activeRouter = null;
 
 function normalizePath(path) {
-    return path.replace(/\/+$/, '').replace(/^([^/])/, '/$1') || '/';
+    return '/' + path.replace(/^\/+|\/+$/g, '');
 }
 
-function matchRoute(routePath, currentPath) {
-    const routeParts = routePath.split('/').filter(Boolean);
-    const pathParts = currentPath.split('/').filter(Boolean);
-
-    // Handle wildcard routes
-    if (routePath === '*' || routePath === '**') {
-        return {}; // Match everything with empty params
+function matchRoute(pattern, path) {
+    const parts = path.split('/').filter(Boolean);
+    const keys = pattern.split('/').filter(Boolean);
+    const params = {};
+    for (const [i, key] of keys.entries()) {
+        if (key === '*' || key === '**') return { ...params, '*': parts.slice(i).join('/') };
+        if (i >= parts.length) return null;
+        if (key.startsWith(':')) {
+            try { params[key.slice(1)] = decodeURIComponent(parts[i]); }
+            catch { return null; }
+        } else if (key !== parts[i]) return null;
     }
+    return keys.length === parts.length ? params : null;
+}
 
-    if (routeParts.length !== pathParts.length) {
-        // Check for catch-all wildcard (e.g., '/users/*')
-        if (routeParts.length > 0 && routeParts[routeParts.length - 1] === '*') {
-            const routePrefix = routeParts.slice(0, -1);
-            if (routePrefix.length <= pathParts.length) {
-                const params = {};
-                for (let i = 0; i < routePrefix.length; i++) {
-                    if (routePrefix[i].startsWith(':')) {
-                        params[routePrefix[i].slice(1)] = pathParts[i];
-                    } else if (routePrefix[i] !== pathParts[i]) {
-                        return null;
-                    }
+export function createRouter({ basePath = '' } = {}) {
+    const base = normalizePath(basePath).replace(/\/$/, '');
+    const routes = [];
+    let outlet, detach;
+    function render() {
+        const pathname = window.location.pathname;
+        const inside = pathname === base || pathname.startsWith(base + '/');
+        const path = normalizePath(pathname.slice(base.length));
+        router.params = {};
+        let next;
+        if (inside) {
+            for (const [pattern, component] of routes) {
+                const params = matchRoute(pattern, path);
+                if (params) {
+                    router.params = params;
+                    next = component(params);
+                    break;
                 }
-                // Capture the rest of the path
-                params['*'] = pathParts.slice(routePrefix.length).join('/');
-                return params;
             }
         }
-        return null;
+        for (const child of Array.from(outlet.childNodes)) unmount(child);
+        if (next !== null) outlet.appendChild(next ?? h('h1', {}, '404 · Page not found'));
     }
-
-    const params = {};
-    for (let i = 0; i < routeParts.length; i++) {
-        if (routeParts[i].startsWith(':')) {
-            params[routeParts[i].slice(1)] = pathParts[i];
-        } else if (routeParts[i] !== pathParts[i]) {
-            return null;
-        }
-    }
-    return params;
-}
-
-// Active router reference for Link/Navigate/useParams
-let activeRouterState = null;
-
-export function createRouter(options) {
-    options = options || {};
-    const state = {
-        routes: [],
-        currentPath: '',
-        currentParams: {},
-        listeners: new Set(),
-        basePath: options.basePath || '',
-    };
-
-    return {
+    const router = {
+        params: {},
         addRoute(path, component) {
-            state.routes.push({ path: normalizePath(path), component });
-            return this;
+            routes.push([path, component]);
+            return router;
         },
-        navigate(path) {
-            const fullPath = state.basePath + normalizePath(path);
-            window.history.pushState({}, '', fullPath);
-            state.currentPath = normalizePath(path);
-            state.listeners.forEach(fn => fn(state.currentPath));
+        href(path) {
+            if (/[\\\u0000-\u001f]/.test(path)) throw new TypeError('Invalid route');
+            return base + '/' + path.replace(/^\/+/, '');
+        },
+        navigate(path, { replace = false } = {}) {
+            window.history[replace ? 'replaceState' : 'pushState']({}, '', router.href(path));
+            if (outlet) render();
         },
         mount(container) {
-            // Register as active router
-            activeRouterState = state;
-            state.currentPath = normalizePath(window.location.pathname.replace(state.basePath, ''));
-
-            const popstateHandler = () => {
-                state.currentPath = normalizePath(window.location.pathname.replace(state.basePath, ''));
-                render();
+            detach?.();
+            activeRouter = router;
+            outlet = container;
+            window.addEventListener('popstate', render);
+            const stop = () => {
+                if (detach !== stop) return;
+                window.removeEventListener('popstate', render);
+                if (activeRouter === router) activeRouter = null;
+                for (const child of Array.from(container.childNodes)) unmount(child);
+                outlet = detach = undefined;
             };
-
-            const render = () => {
-                let matched = null;
-                let params = null;
-
-                for (const route of state.routes) {
-                    params = matchRoute(route.path, state.currentPath);
-                    if (params !== null) {
-                        matched = route.component;
-                        state.currentParams = params;
-                        break;
-                    }
-                }
-
-                if (matched) {
-                    const el = matched(params);
-                    container.innerHTML = '';
-                    container.appendChild(el);
-                } else {
-                    container.innerHTML = '';
-                    const errorDiv = document.createElement('div');
-                    errorDiv.style.padding = '40px';
-                    errorDiv.style.textAlign = 'center';
-                    const h1 = document.createElement('h1');
-                    h1.textContent = '404';
-                    const p = document.createElement('p');
-                    p.textContent = 'Page not found';
-                    errorDiv.appendChild(h1);
-                    errorDiv.appendChild(p);
-                    container.appendChild(errorDiv);
-                }
-            };
-
-            window.addEventListener('popstate', popstateHandler);
-            state.listeners.add(render);
-            render();
-
-            return () => {
-                window.removeEventListener('popstate', popstateHandler);
-                state.listeners.delete(render);
-                if (activeRouterState === state) {
-                    activeRouterState = null;
-                }
-            };
+            detach = stop;
+            try { render(); } catch (error) { stop(); throw error; }
+            return stop;
         }
     };
+    return router;
 }
 
-export function useParams() {
-    return (activeRouterState || routerState).currentParams;
-}
+export function useParams() { return activeRouter?.params ?? {}; }
+export function useQuery() { return Object.fromEntries(new URLSearchParams(window.location.search)); }
 
-export function useQuery() {
-    const search = window.location.search;
-    const params = new URLSearchParams(search);
-    const result = {};
-    for (const [key, value] of params) {
-        result[key] = value;
-    }
-    return result;
-}
-
-export function Link(props, ...children) {
-    const p = props || {};
-    const rs = activeRouterState || routerState;
+export function Link({ to, onClick, children: ignored, ...props }, ...children) {
+    const router = activeRouter;
     return h('a', {
-        href: rs.basePath + normalizePath(p.to),
-        onClick: function(e) {
-            e.preventDefault();
-            if (p.onClick) p.onClick();
-            const fullPath = rs.basePath + normalizePath(p.to);
-            window.history.pushState({}, '', fullPath);
-            rs.currentPath = normalizePath(p.to);
-            rs.listeners.forEach(fn => fn(rs.currentPath));
-        },
-        style: p.style || '',
-        className: p.className || '',
+        ...props, href: router ? router.href(to) : normalizePath(to),
+        onClick(event) {
+            onClick?.(event);
+            if (!router || event.defaultPrevented || event.button || event.altKey ||
+                event.metaKey || event.ctrlKey || event.shiftKey || props.target || props.download != null) return;
+            event.preventDefault();
+            router.navigate(to);
+        }
     }, ...children);
 }
 
-export function Navigate(props) {
-    const p = props || {};
-    const rs = activeRouterState || routerState;
-    const to = p.to || '/';
-    const replace = p.replace === true;
-
-    if (replace) {
-        window.history.replaceState({}, '', rs.basePath + normalizePath(to));
-    } else {
-        window.history.pushState({}, '', rs.basePath + normalizePath(to));
-    }
-
-    rs.currentPath = normalizePath(to);
-    rs.listeners.forEach(fn => fn(rs.currentPath));
-
+export function Navigate({ to = '/', replace = false }) {
+    const router = activeRouter;
+    if (router) {
+        const here = window.location.href;
+        queueMicrotask(() => {
+            if (activeRouter === router && window.location.href === here &&
+                new URL(router.href(to), here).href !== here) router.navigate(to, { replace });
+        });
+    } else window.history[replace ? 'replaceState' : 'pushState']({}, '', normalizePath(to));
     return null;
 }
 
@@ -1404,12 +1107,7 @@ export function deepEqual(a, b, seen) {
 
 // Next tick
 export function nextTick(fn) {
-    return new Promise(function(resolve) {
-        queueMicrotask(function() {
-            if (fn) fn();
-            resolve();
-        });
-    });
+    return Promise.resolve().then(fn);
 }
 
 // Clamp

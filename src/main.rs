@@ -1,10 +1,13 @@
 // Copyright (c) 2026 DreamSailing
 // SPDX-License-Identifier: MIT
 
+mod builder;
 mod compiler;
 mod server;
 mod visitor;
-mod builder;
+
+const RUNTIME_JS: &str = include_str!("../runtime/runtime.js");
+const UI_JS: &str = include_str!("../runtime/ui.js");
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -97,10 +100,7 @@ fn scaffold_project(name: &str) -> Result<()> {
 </head>
 <body>
     <div id="app"></div>
-    <script type="module">
-        import { App } from '/src/main.tsx';
-        document.getElementById('app').appendChild(App());
-    </script>
+    <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>
 "#,
@@ -110,10 +110,7 @@ fn scaffold_project(name: &str) -> Result<()> {
     // Create main.tsx
     fs::write(
         project_dir.join("src/main.tsx"),
-        r#"import { signal, defineComponent, h, onMount } from '/@runtime';
-import { Button, Heading, Text, Stack } from '/@ui';
-
-export const App = defineComponent(() => {
+        r#"export const App = defineComponent(() => {
     const count = signal(0);
 
     onMount(() => {
@@ -122,7 +119,7 @@ export const App = defineComponent(() => {
 
     return () => h('div', { style: 'padding: 24px; max-width: 400px; margin: 0 auto;' },
         h(Heading, { level: 'h1' }, 'Sigil App'),
-        h(Text, {}, 'Count: ' + count.get()),
+        h('span', {}, 'Count: ' + count.get()),
         h(Button, {
             variant: 'primary',
             onClick: () => count.set(count.get() + 1),
@@ -130,11 +127,15 @@ export const App = defineComponent(() => {
     );
 });
 
-document.body.appendChild(App());
+document.getElementById('app')!.appendChild(App());
 "#,
     )?;
     println!("  ✅ src/main.tsx");
 
+    fs::write(
+        project_dir.join("sigil.d.ts"),
+        include_str!("../runtime/types.d.ts"),
+    )?;
     // Create tsconfig.json
     fs::write(
         project_dir.join("tsconfig.json"),
@@ -146,10 +147,10 @@ document.body.appendChild(App());
         "jsx": "preserve",
         "strict": true,
         "esModuleInterop": true,
-        "skipLibCheck": true,
-        "types": ["../../runtime/types.d.ts"]
+        "noEmit": true,
+        "types": []
     },
-    "include": ["src/**/*.tsx", "src/**/*.ts"]
+    "include": ["sigil.d.ts", "src/**/*.tsx", "src/**/*.ts"]
 }
 "#,
     )?;

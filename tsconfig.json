@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler",
+    "strict": true, "jsx": "preserve", "noEmit": true, "types": []
+  },
+  "include": ["runtime/types.d.ts", "examples/atlas/src", "tests/contracts.tsx"]
+}

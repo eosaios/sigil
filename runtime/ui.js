@@ -4,14 +4,14 @@
 // Sigil UI Component Library — v0.1.0
 // Headless + inline styles, zero external dependencies
 
-import { h, signal, computed, effect, onMount, onUnmount, range } from '/@runtime';
+import { h, signal, computed, defineComponent, range } from '/@runtime';
 
 // --- Theme ---
 const theme = {
     colors: {
-        primary: '#3b82f6',
+        primary: '#2458bc',
         primaryHover: '#2563eb',
-        danger: '#ef4444',
+        danger: '#b42318',
         dangerHover: '#dc2626',
         success: '#22c55e',
         warning: '#f59e0b',
@@ -25,6 +25,16 @@ const theme = {
     fontWeights: { normal: '400', medium: '500', semibold: '600', bold: '700', extrabold: '800' },
     spacing: { 0: '0', 1: '4px', 2: '8px', 3: '12px', 4: '16px', 5: '20px', 6: '24px', 8: '32px', 10: '40px', 12: '48px', 16: '64px' },
 };
+
+// Expose existing tokens as overridable CSS variables, retaining standalone fallbacks.
+function tokens(group, prefix = '--sigil') {
+    for (const [key, value] of Object.entries(group)) {
+        const name = prefix + '-' + key.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+        if (typeof value === 'object') tokens(value, name);
+        else group[key] = 'var(' + name + ', ' + value + ')';
+    }
+}
+tokens(theme);
 
 function css(obj) {
     return Object.entries(obj).map(([k, v]) => {
@@ -44,9 +54,36 @@ function css(obj) {
         '*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }',
         'body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; color: ' + fg + '; background: ' + bg + '; line-height: 1.5; }',
         'input, button, textarea, select { font: inherit; }',
-        'button { cursor: pointer; border: none; outline: none; }',
+        'button { cursor: pointer; border: none; }',
         '@media (max-width: 640px) { .sigil-responsive-grid { grid-template-columns: 1fr !important; } }',
         '@media (max-width: 768px) { .sigil-responsive-flex { flex-direction: column !important; gap: ' + theme.spacing[3] + ' !important; } }',
+        `[data-sigil-theme=dark] {
+            color-scheme: dark;
+            --sigil-colors-white:#172333; --sigil-colors-gray-50:#0e1622;
+            --sigil-colors-gray-100:#223044; --sigil-colors-gray-200:#354761; --sigil-colors-gray-300:#657c9b;
+            --sigil-colors-gray-400:#95a7bf; --sigil-colors-gray-500:#afc1dd; --sigil-colors-gray-600:#bbcbe2;
+            --sigil-colors-gray-700:#d7e5f9; --sigil-colors-gray-800:#e6efff; --sigil-colors-gray-900:#f5f9ff;
+            --sigil-colors-primary:#9bc3ff; --sigil-colors-primary-hover:#bdd7ff;
+        }
+        :focus-visible { outline: 3px solid ${theme.colors.primary} !important; outline-offset: 2px }
+        .sigil-shell { display:grid; min-height:100dvh; grid-template-columns:var(--sigil-sidebar,15rem) minmax(0,1fr) }
+        .sigil-shell > aside { padding:1.25rem; background:${theme.colors.white}; border-right:1px solid ${theme.colors.gray[200]} }
+        .sigil-shell > main { padding:clamp(1rem,3vw,3rem); min-width:0 }
+        .sigil-data { width:100%; border-collapse:collapse; text-align:left; background:${theme.colors.white} }
+        .sigil-data :is(td,th) { padding:.75rem 1rem; border-bottom:1px solid ${theme.colors.gray[200]} }
+        .sigil-data th { color:${theme.colors.gray[600]}; font-size:.875rem }
+        .sigil-overlay { color:inherit; background:${theme.colors.white}; border:0; margin:auto; width:min(30rem,92vw);
+            padding:1.5rem; max-height:90dvh; overflow:auto; border-radius:${theme.radii.lg}; box-shadow:${theme.shadows.lg} }
+        .sigil-overlay::backdrop { background:rgb(10 20 35 / .48) }
+        .sigil-drawer { margin:0 0 0 auto; height:100dvh; max-height:none; max-width:100vw; border-radius:0 }
+        .sigil-overlay header { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1rem }
+        .sigil-popover { width:min(21rem,90vw); margin:0; position:fixed; inset:auto; border:1px solid ${theme.colors.gray[200]} }
+        .sigil-popover::backdrop { background:transparent }
+        .sigil-code { white-space:pre-wrap; overflow-wrap:anywhere; background:${theme.colors.gray[100]}; padding:1rem; border-radius:${theme.radii.md} }
+        .sigil-tree button { text-align:left; padding:.4rem; background:transparent; color:inherit }
+        .sigil-tree ul { list-style:none; padding-inline-start:1rem }
+        @media(max-width:760px) { .sigil-shell { grid-template-columns:minmax(0,1fr) } .sigil-shell > aside { padding:1rem } }
+        @media(prefers-reduced-motion:reduce) { .sigil-shell * { transition:none !important; animation:none !important } }`,
         '@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }',
     ].join('\n');
     document.head.appendChild(style);
@@ -123,7 +160,7 @@ export function Button(props, ...children) {
     const variantStyles = {
         primary: { background: theme.colors.primary, color: theme.colors.white },
         secondary: { background: theme.colors.gray[100], color: theme.colors.gray[700] },
-        danger: { background: theme.colors.danger, color: theme.colors.white },
+        danger: { background: theme.colors.danger, color: 'white' },
         ghost: { background: 'transparent', color: theme.colors.gray[700] },
         outline: { background: 'transparent', color: theme.colors.primary, border: '1px solid ' + theme.colors.primary },
     };
@@ -132,7 +169,7 @@ export function Button(props, ...children) {
         secondary: { background: theme.colors.gray[200] },
         danger: { background: theme.colors.dangerHover },
         ghost: { background: theme.colors.gray[100] },
-        outline: { background: theme.colors.primary + '22' },
+        outline: { background: theme.colors.gray[100] },
     };
     const baseStyle = {
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -145,11 +182,13 @@ export function Button(props, ...children) {
     const currentHover = hoverStyles[variant] || hoverStyles.primary;
     const fullStyle = mergeStyle(mergeStyle(baseStyle, sizes[size] || sizes.md), currentVariant);
 
-    return h('button', Object.assign({}, fullStyle, p.style, {
-        disabled: p.disabled || undefined,
-        onMouseEnter: function(e) { Object.assign(e.target.style, currentHover); },
-        onMouseLeave: function(e) { Object.assign(e.target.style, fullStyle); },
-    }), ...children);
+    const { variant: _, size: __, style, ...attrs } = p;
+    return h('button', {
+        type: 'button', ...attrs,
+        style: css(mergeStyle(fullStyle, style)) + (typeof style === 'string' ? ';' + style : ''),
+        onMouseEnter(e) { if (!p.disabled) Object.assign(e.currentTarget.style, currentHover); },
+        onMouseLeave(e) { Object.assign(e.currentTarget.style, mergeStyle(fullStyle, style)); },
+    }, ...children);
 }
 
 // --- Input ---
@@ -161,7 +200,7 @@ export function Input(props) {
             width: '100%', padding: theme.spacing[3] + ' ' + theme.spacing[4],
             border: '1px solid ' + theme.colors.gray[300], borderRadius: theme.radii.md,
             fontSize: theme.fontSizes.base, color: theme.colors.gray[900],
-            background: theme.colors.white, outline: 'none',
+            background: theme.colors.white,
         }, typeof p.style === 'object' ? p.style : {})),
     };
     var keys = Object.keys(p);
@@ -182,7 +221,7 @@ export function Textarea(props) {
             width: '100%', padding: theme.spacing[3] + ' ' + theme.spacing[4],
             border: '1px solid ' + theme.colors.gray[300], borderRadius: theme.radii.md,
             fontSize: theme.fontSizes.base, color: theme.colors.gray[900],
-            background: theme.colors.white, outline: 'none',
+            background: theme.colors.white,
             fontFamily: 'inherit', resize: p.resize || 'vertical',
             minHeight: p.minHeight || '80px',
         }, typeof p.style === 'object' ? p.style : {})),
@@ -307,7 +346,7 @@ export function SearchInput(props) {
             width: '100%', padding: theme.spacing[3] + ' ' + theme.spacing[4] + ' ' + theme.spacing[3] + ' ' + theme.spacing[10],
             border: '1px solid ' + theme.colors.gray[300], borderRadius: theme.radii.md,
             fontSize: theme.fontSizes.base, color: theme.colors.gray[900],
-            background: theme.colors.white, outline: 'none',
+            background: theme.colors.white,
         }),
     };
     // Merge additional props
@@ -447,7 +486,7 @@ export function Select(props) {
             width: p.width || '100%', padding: theme.spacing[3] + ' ' + theme.spacing[4],
             border: '1px solid ' + theme.colors.gray[300], borderRadius: theme.radii.md,
             fontSize: theme.fontSizes.base, color: theme.colors.gray[900],
-            background: theme.colors.white, outline: 'none', cursor: 'pointer',
+            background: theme.colors.white,  cursor: 'pointer',
         }),
     };
     // Merge only valid HTML attributes, exclude component-specific props
@@ -512,17 +551,17 @@ export function Pagination(props) {
     };
 
     var navBtns = [
-        h('button', { disabled: page <= 1, onClick: function() { if (page > 1) onChange(page - 1); }, style: btnStyle(page <= 1, false) }, String.fromCharCode(8249)),
+        h('button', { type: 'button', 'aria-label': p.previousLabel || 'Previous page', disabled: page <= 1, onClick: function() { if (page > 1) onChange(page - 1); }, style: btnStyle(page <= 1, false) }, String.fromCharCode(8249)),
     ];
     var pageBtns = pages.map(function(pg) {
         if (typeof pg === 'number') {
-            return h('button', { onClick: function() { onChange(pg); }, style: pageBtnStyle(pg === page) }, String(pg));
+            return h('button', { type: 'button', 'aria-current': pg === page ? 'page' : null, onClick: function() { onChange(pg); }, style: pageBtnStyle(pg === page) }, String(pg));
         }
         return h('span', { style: css({ color: theme.colors.gray[400], padding: '0 ' + theme.spacing[1] }) }, String.fromCharCode(8230));
     });
-    var nextBtn = h('button', { disabled: page >= total, onClick: function() { if (page < total) onChange(page + 1); }, style: btnStyle(page >= total, false) }, String.fromCharCode(8250));
+    var nextBtn = h('button', { type: 'button', 'aria-label': p.nextLabel || 'Next page', disabled: page >= total, onClick: function() { if (page < total) onChange(page + 1); }, style: btnStyle(page >= total, false) }, String.fromCharCode(8250));
 
-    return h('div', { style: css({ display: 'flex', alignItems: 'center', gap: theme.spacing[2], justifyContent: p.align || 'center' }) },
+    return h('nav', { 'aria-label': p.label || 'Pagination', style: css({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing[2], justifyContent: p.align || 'center' }) },
         navBtns.concat(pageBtns).concat([nextBtn])
     );
 }
@@ -801,98 +840,30 @@ export function Timeline(props) {
 }
 
 // --- VirtualList (Virtual Scrolling) ---
-var virtualListInstances = new WeakMap();
-
-export function VirtualList(props) {
-    var p = props || {};
-    var items = p.items || [];
-    var itemHeight = Math.max(1, p.itemHeight || 50);
-    var containerHeight = p.height || 400;
-    var overscan = p.overscan || 5;
-    var renderItem = p.renderItem || function(item, index) { return String(item); };
-    
-    // Use WeakMap to persist state across re-renders
-    var instance = virtualListInstances.get(props);
-    if (!instance) {
-        instance = {
-            scrollTop: signal(0),
-            containerRef: { current: null },
-            scrollHandler: null
-        };
-        virtualListInstances.set(props, instance);
-    }
-    
-    var scrollTop = instance.scrollTop;
-    var containerRef = instance.containerRef;
-    var scrollHandler = instance.scrollHandler;
-    
-    var visibleStart = computed(function() {
-        return Math.floor(scrollTop.get() / itemHeight);
+export function VirtualList(props = {}) {
+    const { items = [], renderItem = String, keyField, style } = props;
+    const itemHeight = Math.max(1, props.itemHeight ?? 50);
+    const height = Math.max(1, props.height ?? 400);
+    const overscan = Math.max(0, Math.floor(props.overscan ?? 5));
+    const first = signal(0);
+    const update = el => first.set(Math.floor(el.scrollTop / itemHeight));
+    const Rows = defineComponent(() => () => {
+        const start = Math.max(0, first.get() - overscan);
+        const end = Math.min(items.length, first.get() + Math.ceil(height / itemHeight) + overscan + 1);
+        return h('div', { style: { paddingTop: start * itemHeight + 'px' } },
+            items.slice(start, end).map((item, i) => {
+                const index = start + i;
+                return h('div', {
+                    role: 'listitem', key: keyField ? item[keyField] : index,
+                    'aria-posinset': index + 1, 'aria-setsize': items.length,
+                    style: { height: itemHeight + 'px', overflow: 'hidden' }
+                }, renderItem(item, index));
+            }));
     });
-    
-    var visibleEnd = computed(function() {
-        return Math.min(
-            items.length,
-            Math.ceil((scrollTop.get() + containerHeight) / itemHeight) + overscan
-        );
-    });
-    
-    var totalHeight = items.length * itemHeight;
-    var offsetY = visibleStart.get() * itemHeight;
-    
-    onMount(function() {
-        if (containerRef.current && !scrollHandler) {
-            // Read actual scroll position from DOM
-            scrollTop.set(containerRef.current.scrollTop);
-            
-            scrollHandler = function(e) {
-                scrollTop.set(e.target.scrollTop);
-            };
-            containerRef.current.addEventListener('scroll', scrollHandler);
-            instance.scrollHandler = scrollHandler;
-        }
-    });
-    
-    onUnmount(function() {
-        if (containerRef.current && scrollHandler) {
-            containerRef.current.removeEventListener('scroll', scrollHandler);
-            instance.scrollHandler = null;
-        }
-    });
-    
-    var visibleItems = [];
-    for (var i = visibleStart.get(); i < visibleEnd.get(); i++) {
-        if (i < items.length) {
-            visibleItems.push({ item: items[i], index: i });
-        }
-    }
-    
     return h('div', {
-        style: css(mergeStyle({
-            height: containerHeight + 'px',
-            overflow: 'auto',
-            position: 'relative',
-        }, p.style)),
-        ref: function(el) { containerRef.current = el; }
-    },
-        h('div', { style: css({ height: totalHeight + 'px', position: 'relative' }) },
-            h('div', { style: css({
-                position: 'absolute',
-                top: offsetY + 'px',
-                left: '0',
-                right: '0',
-            }) },
-                visibleItems.map(function(data) {
-                    return h('div', {
-                        'data-key': p.keyField ? data.item[p.keyField] : data.index,
-                        style: css({ height: itemHeight + 'px', overflow: 'hidden' })
-                    },
-                        renderItem(data.item, data.index)
-                    );
-                })
-            )
-        )
-    );
+        role: 'list', tabindex: 0, ref: update, onScroll: e => update(e.currentTarget),
+        style: mergeStyle({ height: height + 'px', overflow: 'auto', overflowAnchor: 'none' }, style)
+    }, h('div', { style: { height: items.length * itemHeight + 'px' } }, Rows()));
 }
 
 // --- AutoComplete ---
@@ -1050,69 +1021,61 @@ export function Rating(props) {
 }
 
 // --- Tree ---
-var treeInstances = new WeakMap();
+export function Tree({ nodes = [], defaultExpandedKeys = [], onSelect, style }) {
+    function item(node) {
+        const key = node.key ?? node.id;
+        const label = node.children?.length
+            ? h('details', { ref: el => { if (!el.isConnected) el.open = node.expanded ?? defaultExpandedKeys.includes(key); } },
+                h('summary', {}, node.label), h('ul', {}, node.children.map(item)))
+            : h('button', { type: 'button', onClick: () => onSelect?.(node) }, node.label);
+        return h('li', { key }, label);
+    }
+    return h('ul', { class: 'sigil-tree', style: { listStyle: 'none', ...style } }, nodes.map(item));
+}
 
-export function Tree(props) {
-    var p = props || {};
-    var nodes = p.nodes || [];
-    
-    var instance = treeInstances.get(props);
-    if (!instance) {
-        instance = { expandedKeys: signal(p.defaultExpandedKeys || []) };
-        treeInstances.set(props, instance);
-    }
-    
-    var expandedKeys = instance.expandedKeys;
-    
-    function toggleKey(key) {
-        var keys = expandedKeys.get();
-        var index = keys.indexOf(key);
-        // Create new array to trigger reactive update
-        var newKeys;
-        if (index >= 0) {
-            newKeys = keys.slice(0, index).concat(keys.slice(index + 1));
-        } else {
-            newKeys = keys.concat([key]);
+export function AppShell({ sidebar }, ...children) {
+    return h('div', { class: 'sigil-shell' }, h('aside', {}, sidebar), h('main', {}, ...children));
+}
+
+export function DataTable({ label, rows, columns, rowKey }) {
+    return h('div', { role: 'region', 'aria-label': label, tabindex: 0, style: 'overflow:auto' },
+        h('table', { class: 'sigil-data', 'aria-label': label },
+            h('thead', {}, h('tr', {}, columns.map(c => h('th', { scope: 'col' }, c.title)))),
+            h('tbody', {}, rows.map(row => h('tr', { key: rowKey(row) },
+                columns.map(c => h('td', {}, c.cell(row))))))));
+}
+
+export function CodeBlock({ code }) {
+    return h('pre', { class: 'sigil-code' }, h('code', {}, String(code)));
+}
+
+// Native top-layer primitives manage focus, Escape and background inertness.
+export function Dialog({ title, closeLabel = 'Close', onClose, drawer }, ...children) {
+    return h('dialog', {
+        class: 'sigil-overlay' + (drawer ? ' sigil-drawer' : ''),
+        'aria-label': title, onClose,
+        ref(node) {
+            queueMicrotask(() => {
+                if (node.isConnected && !node.open) node.showModal();
+            });
         }
-        expandedKeys.set(newKeys);
-    }
-    
-    function renderNode(node, depth) {
-        var isExpanded = expandedKeys.get().indexOf(node.key) >= 0;
-        var hasChildren = node.children && node.children.length > 0;
-        var paddingLeft = depth * 20;
-        
-        return h('div', { style: css({ marginLeft: paddingLeft + 'px' }) },
-            h('div', {
-                onClick: function() { if (hasChildren) toggleKey(node.key); },
-                style: css({
-                    padding: theme.spacing[2],
-                    cursor: hasChildren ? 'pointer' : 'default',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: theme.spacing[2],
-                }),
-                onMouseEnter: function(e) { e.currentTarget.style.background = theme.colors.gray[100]; },
-                onMouseLeave: function(e) { e.currentTarget.style.background = 'transparent'; },
-            },
-                hasChildren ? h('span', {
-                    style: css({
-                        transform: isExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
-                        transition: 'transform 0.2s',
-                        fontSize: theme.fontSizes.xs,
-                        color: theme.colors.gray[500],
-                    })
-                }, '\u25B6') : h('span', { style: css({ width: '12px' }) }),
-                node.icon ? h('span', { style: css({ fontSize: theme.fontSizes.base }) }, node.icon) : null,
-                h('span', { style: css({ fontSize: theme.fontSizes.sm, color: theme.colors.gray[700] }) }, node.label)
-            ),
-            isExpanded && hasChildren ? h('div', { style: css({ marginLeft: theme.spacing[4] }) },
-                node.children.map(function(child) { return renderNode(child, depth + 1); })
-            ) : null
-        );
-    }
-    
-    return h('div', { style: css(mergeStyle({ userSelect: 'none' }, p.style)) },
-        nodes.map(function(node) { return renderNode(node, 0); })
-    );
+    }, h('header', {}, h('h2', {}, title),
+        Button({ variant: 'secondary', 'aria-label': closeLabel,
+            onClick: e => e.currentTarget.closest('dialog').close() }, '×')), ...children);
+}
+
+export function Drawer(props, ...children) {
+    return Dialog({ ...props, drawer: true }, ...children);
+}
+
+export function Popover({ label, id }, ...children) {
+    return h('span', {},
+        Button({ variant: 'secondary', popovertarget: id, onClick(e) {
+            const box = e.currentTarget.getBoundingClientRect();
+            const panel = e.currentTarget.nextElementSibling;
+            panel.style.left = Math.max(8, Math.min(box.left, window.innerWidth - 352)) + 'px';
+            panel.style.top = Math.min(box.bottom + 6, window.innerHeight / 2) + 'px';
+            panel.style.maxHeight = '48dvh';
+        } }, label),
+        h('div', { id, popover: 'auto', class: 'sigil-overlay sigil-popover', role: 'group', 'aria-label': label }, ...children));
 }

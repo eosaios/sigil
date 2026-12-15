@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Review fixes
+- Resolve local module targets before replacing a build. Rewrite custom entry URLs and inline module imports without editing ordinary page text. Mark development-only scripts with `data-sigil-dev`.
+- Preserve JSX helper scope, markup-valued props and whitespace adjacent to inline elements.
+- Retain focus on keyed input moves and synchronize select and disclosure state. Dispose nested effects, propagate binding errors to view boundaries and reject failed tick callbacks.
+
+### Application validation
+- Added the [Field Atlas example](examples/atlas), [agent guide](docs/guide.md), strict type fixtures, runtime regressions and real browser tests. See [validation](docs/validation.md) for observed coverage and limits.
+- Added resource cancellation, explicit unmount, scoped cleanup, error recovery, theme tokens, AppShell, DataTable, Dialog, Drawer, Popover and CodeBlock.
+- Fixed DOM reconciliation and controlled fields, history routing, JSX keys and children, TS modules, development maps and production runtime imports. Preserved the tested SWC and serde lock.
+- The standalone CLI now embeds its runtime and declarations. Static files belong in public/. Builds require an empty directory or a prior marked output. Refresh starter types when upgrading.
+
 ### Added
 - **Router System**: `createRouter`, `Link`, `Navigate`, `useParams`, `useQuery` for client-side routing
 - **New UI Components**:
@@ -19,10 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `Steps` - Step indicators (horizontal and vertical)
   - `Timeline` - Timeline displays for chronological data
 - **Source Maps**: Proper VLQ encoding for accurate browser debugging
-- **Component Detection**: Compiler now detects all 36 UI components for automatic imports
+- **Component Detection**: Inject only referenced framework names
 
 ### Changed
-- Improved source map generation with proper VLQ encoding (zigzag + base64)
+- Use SWC source positions and the sourcemap encoder in development
 - Enhanced error messages in compiler with better span information
 
 ### Fixed
