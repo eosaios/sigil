@@ -1,7 +1,7 @@
 // Copyright (c) 2026 DreamSailing
 // SPDX-License-Identifier: MIT
 
-// Sigil UI Component Library — v0.1.0
+// Sigil UI Component Library — v0.1.1
 // Headless + inline styles, zero external dependencies
 
 import { h, signal, computed, defineComponent, range } from '/@runtime';
@@ -50,11 +50,17 @@ function css(obj) {
     style.id = 'sigil-global';
     const bg = theme.colors.gray[50];
     const fg = theme.colors.gray[900];
-    style.textContent = [
+    // Embedded applications may own typography, native controls and keyboard focus.
+    const host = document.documentElement?.getAttribute('data-sigil-base') === 'host';
+    const base = host ? [] : [
         '*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }',
         'body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; color: ' + fg + '; background: ' + bg + '; line-height: 1.5; }',
         'input, button, textarea, select { font: inherit; }',
         'button { cursor: pointer; border: none; }',
+        `:focus-visible { outline: 3px solid ${theme.colors.primary} !important; outline-offset: 2px }`,
+    ];
+    style.textContent = [
+        ...base,
         '@media (max-width: 640px) { .sigil-responsive-grid { grid-template-columns: 1fr !important; } }',
         '@media (max-width: 768px) { .sigil-responsive-flex { flex-direction: column !important; gap: ' + theme.spacing[3] + ' !important; } }',
         `[data-sigil-theme=dark] {
@@ -65,7 +71,6 @@ function css(obj) {
             --sigil-colors-gray-700:#d7e5f9; --sigil-colors-gray-800:#e6efff; --sigil-colors-gray-900:#f5f9ff;
             --sigil-colors-primary:#9bc3ff; --sigil-colors-primary-hover:#bdd7ff;
         }
-        :focus-visible { outline: 3px solid ${theme.colors.primary} !important; outline-offset: 2px }
         .sigil-shell { display:grid; min-height:100dvh; grid-template-columns:var(--sigil-sidebar,15rem) minmax(0,1fr) }
         .sigil-shell > aside { padding:1.25rem; background:${theme.colors.white}; border-right:1px solid ${theme.colors.gray[200]} }
         .sigil-shell > main { padding:clamp(1rem,3vw,3rem); min-width:0 }
@@ -84,7 +89,7 @@ function css(obj) {
         .sigil-tree ul { list-style:none; padding-inline-start:1rem }
         @media(max-width:760px) { .sigil-shell { grid-template-columns:minmax(0,1fr) } .sigil-shell > aside { padding:1rem } }
         @media(prefers-reduced-motion:reduce) { .sigil-shell * { transition:none !important; animation:none !important } }`,
-        '@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }',
+        host ? '' : '@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }',
     ].join('\n');
     document.head.appendChild(style);
 })();

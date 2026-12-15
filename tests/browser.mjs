@@ -131,6 +131,36 @@ async function scenario(page, url, name) {
     await page.setViewportSize({width:1280,height:900});
 }
 
+// The host owns the document styles, but still needs component styles and tokens.
+async function checkBaseStyles(page, url) {
+    for (const host of [true, false]) {
+        const path = url + '/base-' + (host ? 'host' : 'standalone');
+        await page.route(path, route => route.fulfill({
+            contentType: 'text/html',
+            body: `<!doctype html><html ${host ? 'data-sigil-base="host"' : ''}><style>
+                body { margin: 17px; font-family: monospace; line-height: 23px }
+                textarea:focus-visible { outline: solid 5px red }
+                </style><body><textarea></textarea><table class="sigil-data"></table></body></html>`
+        }));
+        await page.goto(path);
+        const styles = await page.evaluate(async () => {
+            const input = document.querySelector('textarea');
+            input.focus();
+            const read = () => [getComputedStyle(document.body).lineHeight,
+                getComputedStyle(document.body).fontFamily, getComputedStyle(input).outlineWidth];
+            const before = read();
+            await import('/runtime/ui.js');
+            return { before, after: read(), count: document.querySelectorAll('#sigil-global').length,
+                border: getComputedStyle(document.querySelector('table')).borderCollapse };
+        });
+        assert.equal(styles.count, 1);
+        assert.equal(styles.border, 'collapse');
+        assert.equal(styles.before[2], '5px');
+        if (host) assert.deepEqual(styles.after, styles.before);
+        else assert.equal(styles.after[2], '3px');
+    }
+}
+
 async function run(browserType, url, development) {
     const browser = await browserType.launch();
     const name = browserType.name() + (development ? '-dev' : '-dist');
@@ -142,6 +172,7 @@ async function run(browserType, url, development) {
         page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
         page.on('pageerror', e => { console.error(e); errors.push(e.message); });
         page.on('response', r => { if (r.status() >= 400) errors.push([r.status(),r.url()]); });
+        if (!development) await checkBaseStyles(page, url);
         await scenario(page, url, name);
         if (development) {
             const asset = await page.request.get(url + '/src/data/records.js');
