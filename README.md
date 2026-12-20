@@ -43,6 +43,10 @@ Sigil inserts imports for referenced, unbound framework names. `h` creates real 
 
 Build output targets a site root. Serve `dist` over HTTP, with an HTML fallback for history routes and real 404s for missing assets. Keep sources and secrets outside `public/`. Only place generated files in the output directory.
 
+## Optional Rust computation
+
+For compute-heavy work or shared Rust libraries, see [Rust, WebAssembly and workers](docs/wasm.md) and the [block sorting demo](examples/wasm/src/main.tsx). Only projects that opt in with `--wasm` need the extra toolchain. The default app uses the same native DOM runtime.
+
 ## Verify a pinned checkout
 
 ```sh

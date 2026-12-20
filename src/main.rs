@@ -5,6 +5,7 @@ mod builder;
 mod compiler;
 mod server;
 mod visitor;
+mod wasm;
 
 const RUNTIME_JS: &str = include_str!("../runtime/runtime.js");
 const UI_JS: &str = include_str!("../runtime/ui.js");
@@ -32,6 +33,9 @@ enum Commands {
         /// 项目根目录
         #[arg(short = 'd', long, default_value = ".")]
         root: String,
+        /// Build a trusted Rust cdylib (crate directory relative to the project)
+        #[arg(long, value_name = "DIR")]
+        wasm: Option<std::path::PathBuf>,
         #[arg(short, long, default_value_t = 3000)]
         port: u16,
     },
@@ -40,6 +44,9 @@ enum Commands {
         /// 项目根目录
         #[arg(short = 'd', long, default_value = ".")]
         root: String,
+        /// Build a trusted Rust cdylib (crate directory relative to the project)
+        #[arg(long, value_name = "DIR")]
+        wasm: Option<std::path::PathBuf>,
         #[arg(short, long, default_value = "dist")]
         output: String,
     },
@@ -52,17 +59,20 @@ async fn main() -> Result<()> {
         Commands::New { name } => {
             scaffold_project(&name)?;
         }
-        Commands::Serve { root, port } => {
+        Commands::Serve { root, port, wasm } => {
             let root_dir = std::env::current_dir()?.join(&root);
             println!("🚀 Sigil dev server at http://localhost:{}", port);
             println!("📂 Serving: {}", root_dir.display());
-            server::start_server(port, root_dir).await?;
+            if let Some(dir) = &wasm {
+                wasm::prepare_dev(&root_dir, dir)?;
+            }
+            server::start_server(port, root_dir, wasm.is_some()).await?;
         }
-        Commands::Build { root, output } => {
+        Commands::Build { root, output, wasm } => {
             let root_dir = std::env::current_dir()?.join(&root);
             let out_path = std::env::current_dir()?.join(output);
             println!("🛠 Building to: {}", out_path.display());
-            builder::build(&root_dir, &out_path)?;
+            builder::build(&root_dir, &out_path, wasm.as_deref())?;
         }
     }
     Ok(())
