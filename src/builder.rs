@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::compiler;
 
-pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
+pub fn build(root_dir: &Path, output_dir: &Path, wasm: Option<&Path>) -> Result<()> {
     // Never recursively remove an arbitrary directory supplied by a caller.
     for path in [
         root_dir.join("src"),
@@ -31,11 +31,30 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
             && !out.starts_with(root.join("public")),
         "output overlaps project sources"
     );
+    if let Some(dir) = wasm {
+        crate::wasm::check_paths(&root, dir, &out)?;
+    }
+    stage_output(&out, "sigil-dist-v1", |stage| {
+        write_build(root_dir, &src_dir, stage, &files)?;
+        if let Some(dir) = wasm {
+            crate::wasm::generate(&root, dir, &stage.join("sigil-wasm"))?;
+        }
+        Ok(())
+    })?;
+    println!("Build complete: {}", out.display());
+    Ok(())
+}
+
+pub(crate) fn stage_output(
+    out: &Path,
+    kind: &str,
+    write: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let marker = out.join(".sigil-build");
     anyhow::ensure!(!marker.is_symlink(), "invalid output marker");
     if out.read_dir()?.next().is_some() {
         anyhow::ensure!(
-            fs::read_to_string(&marker).is_ok_and(|s| s == "sigil-dist-v1"),
+            fs::read_to_string(&marker).is_ok_and(|s| s == kind),
             "use an empty output directory or a previous Sigil build"
         );
     }
@@ -52,11 +71,11 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
     );
     fs::create_dir(&stage)?;
     let result = (|| -> Result<()> {
-        write_build(root_dir, &src_dir, &stage, &files)?;
-        fs::write(stage.join(".sigil-build"), "sigil-dist-v1")?;
-        fs::rename(&out, &backup)?;
-        if let Err(error) = fs::rename(&stage, &out) {
-            fs::rename(&backup, &out)?;
+        write(&stage)?;
+        fs::write(stage.join(".sigil-build"), kind)?;
+        fs::rename(out, &backup)?;
+        if let Err(error) = fs::rename(&stage, out) {
+            fs::rename(&backup, out)?;
             return Err(error.into());
         }
         fs::remove_dir_all(&backup)?;
@@ -65,9 +84,7 @@ pub fn build(root_dir: &Path, output_dir: &Path) -> Result<()> {
     if result.is_err() && stage.exists() {
         fs::remove_dir_all(&stage)?;
     }
-    result?;
-    println!("Build complete: {}", out.display());
-    Ok(())
+    result
 }
 
 fn write_build(
@@ -346,7 +363,7 @@ mod tests {
         fs::create_dir(root.join("src")).unwrap();
         let entry = root.join("src/main.ts");
         fs::write(&entry, "const x:number=42;").unwrap();
-        build(&root, &out).unwrap();
+        build(&root, &out, None).unwrap();
         let before = fs::read(out.join("src/main.js")).unwrap();
         for source in [
             "import './missing'",
@@ -354,17 +371,17 @@ mod tests {
             "import('./missing.ts')",
         ] {
             fs::write(&entry, source).unwrap();
-            assert!(build(&root, &out).is_err());
+            assert!(build(&root, &out, None).is_err());
             assert_eq!(fs::read(out.join("src/main.js")).unwrap(), before);
         }
         fs::write(&entry, "const {").unwrap();
-        assert!(build(&root, &out).is_err());
+        assert!(build(&root, &out, None).is_err());
         assert_eq!(fs::read(out.join("src/main.js")).unwrap(), before);
-        assert!(build(&root, &root).is_err());
+        assert!(build(&root, &root, None).is_err());
         let unrelated = root.join("assets");
         fs::create_dir(&unrelated).unwrap();
         fs::write(unrelated.join("keep"), "untouched").unwrap();
-        assert!(build(&root, &unrelated).is_err());
+        assert!(build(&root, &unrelated, None).is_err());
         assert_eq!(
             fs::read_to_string(unrelated.join("keep")).unwrap(),
             "untouched"

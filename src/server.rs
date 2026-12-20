@@ -24,6 +24,7 @@ fn mime_type_guess(path: &std::path::Path) -> &'static str {
         Some("js") | Some("mjs") | Some("ts") | Some("tsx") | Some("jsx") => {
             "application/javascript"
         }
+        Some("wasm") => "application/wasm",
         Some("css") => "text/css",
         Some("json") => "application/json",
         Some("png") => "image/png",
@@ -46,7 +47,7 @@ struct CacheEntry {
     etag: String,
 }
 
-pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
+pub async fn start_server(port: u16, root_dir: PathBuf, wasm: bool) -> Result<()> {
     let src_dir = root_dir.join("src");
 
     // File watcher broadcast channel
@@ -290,6 +291,7 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
             let canonical_root = canonical_root_dir.clone();
             async move {
                 let path = req.uri().path().trim_start_matches('/');
+                let generated = path.strip_prefix("sigil-wasm/").filter(|_| wasm);
                 let navigation = req
                     .headers()
                     .get(header::ACCEPT)
@@ -297,7 +299,9 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
                     .is_some_and(|s| s.contains("text/html"));
                 if path.is_empty()
                     || path == "index.html"
-                    || (navigation && !root.join("public").join(path).is_file())
+                    || (generated.is_none()
+                        && navigation
+                        && !root.join("public").join(path).is_file())
                 {
                     // Serve index.html for root
                     let full_path = root.join("index.html");
@@ -314,7 +318,11 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
                             .expect("response build failed"),
                     }
                 } else {
-                    let full_path = root.join("public").join(path);
+                    let (base, file) = match generated {
+                        Some(file) => (".sigil-wasm", file),
+                        None => ("public", path),
+                    };
+                    let full_path = root.join(base).join(file);
                     // Security: prevent path traversal
                     let canonical_path = match full_path.canonicalize() {
                         Ok(p) => p,
@@ -326,7 +334,7 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
                                 .expect("response build failed");
                         }
                     };
-                    if !canonical_path.starts_with(canonical_root.join("public")) {
+                    if !canonical_path.starts_with(canonical_root.join(base)) {
                         return Response::builder()
                             .status(StatusCode::FORBIDDEN)
                             .header(header::CONTENT_TYPE, "text/plain")

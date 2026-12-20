@@ -141,6 +141,10 @@ async function run(browserType, url, development) {
         const errors = [];
         page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
         page.on('pageerror', e => { console.error(e); errors.push(e.message); });
+        page.on('request', request => {
+            const path = new URL(request.url()).pathname;
+            if (path.endsWith('.wasm') || path.startsWith('/sigil-wasm/')) errors.push(path);
+        });
         page.on('response', r => { if (r.status() >= 400) errors.push([r.status(),r.url()]); });
         await scenario(page, url, name);
         if (development) {

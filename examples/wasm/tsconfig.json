@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": { "/sigil-wasm/*": ["./dist/sigil-wasm/*", "./.sigil-wasm/*"] }
+  },
+  "include": ["../../runtime/types.d.ts", "src"]
+}

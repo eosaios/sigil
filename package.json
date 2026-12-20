@@ -9,7 +9,8 @@
     "test:strict": "RUNTIME_TEST_FAIL_ON_ACTIVE_HANDLES=1 node --import ./runtime/setup-globals.js --import ./runtime/setup-globals-test.mjs ./runtime/runtime.test.js",
     "typecheck": "tsc -p tsconfig.json",
     "test:browser": "node tests/browser.mjs",
-    "test:runtime": "node --import ./runtime/setup-globals.js --test tests/lifecycle.test.mjs"
+    "test:runtime": "node --import ./runtime/setup-globals.js --test tests/lifecycle.test.mjs",
+    "test:wasm": "node tests/wasm.mjs"
   },
   "devDependencies": {
     "axe-core": "4.11.1",

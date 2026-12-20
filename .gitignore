@@ -42,3 +42,4 @@ Desktop.ini
 # Test results
 test-results/
 runtime/ui-testable-temp.js
+.sigil-wasm/
