@@ -24,6 +24,13 @@ const theme = {
     fontSizes: { xs: '12px', sm: '14px', base: '16px', lg: '18px', xl: '20px', '2xl': '24px', '3xl': '30px', '4xl': '36px' },
     fontWeights: { normal: '400', medium: '500', semibold: '600', bold: '700', extrabold: '800' },
     spacing: { 0: '0', 1: '4px', 2: '8px', 3: '12px', 4: '16px', 5: '20px', 6: '24px', 8: '32px', 10: '40px', 12: '48px', 16: '64px' },
+    buttons: {
+        height: { xs: '24px', sm: '28px', md: '32px', lg: '40px' },
+        padding: { xs: '0 8px', sm: '0 10px', md: '0 12px', lg: '0 16px' },
+        fontSize: { xs: '12px', sm: '12.5px', md: '13px', lg: '14px' },
+        gap: '6px',
+        radius: '8px',
+    },
 };
 
 // Expose existing tokens as overridable CSS variables, retaining standalone fallbacks.
@@ -88,7 +95,80 @@ function css(obj) {
         .sigil-tree button { text-align:left; padding:.4rem; background:transparent; color:inherit }
         .sigil-tree ul { list-style:none; padding-inline-start:1rem }
         @media(max-width:760px) { .sigil-shell { grid-template-columns:minmax(0,1fr) } .sigil-shell > aside { padding:1rem } }
-        @media(prefers-reduced-motion:reduce) { .sigil-shell * { transition:none !important; animation:none !important } }`,
+        @media(prefers-reduced-motion:reduce) { .sigil-shell * { transition:none !important; animation:none !important } .sigil-button__spinner { animation:none !important } }`,
+        `.sigil-button {
+            display:inline-flex; align-items:center; justify-content:center; gap:${theme.buttons.gap};
+            height:${theme.buttons.height.sm}; padding:${theme.buttons.padding.sm};
+            border:1px solid var(--sigil-buttons-border, transparent); border-radius:${theme.buttons.radius};
+            background:var(--sigil-buttons-bg, transparent); color:var(--sigil-buttons-color, ${theme.colors.gray[800]});
+            font-family:inherit; font-size:${theme.buttons.fontSize.sm}; font-weight:${theme.fontWeights.medium}; line-height:1;
+            white-space:nowrap; text-decoration:none; cursor:pointer; user-select:none; flex-shrink:0; box-sizing:border-box;
+            transition:background-color .15s ease, border-color .15s ease, color .15s ease, opacity .15s ease
+        }
+        .sigil-button:not(:disabled):hover {
+            background:var(--sigil-buttons-hover-bg, ${theme.colors.gray[100]});
+            border-color:var(--sigil-buttons-hover-border, var(--sigil-buttons-border, transparent));
+            color:var(--sigil-buttons-hover-color, var(--sigil-buttons-color, ${theme.colors.gray[800]}))
+        }
+        .sigil-button:not(:disabled):active { opacity:.86 }
+        .sigil-button:focus-visible { outline:2px solid ${theme.colors.primary} !important; outline-offset:2px !important }
+        .sigil-button:disabled { cursor:not-allowed; opacity:.55 }
+        .sigil-button--xs { height:${theme.buttons.height.xs}; padding:${theme.buttons.padding.xs}; font-size:${theme.buttons.fontSize.xs} }
+        .sigil-button--sm { height:${theme.buttons.height.sm}; padding:${theme.buttons.padding.sm}; font-size:${theme.buttons.fontSize.sm} }
+        .sigil-button--md { height:${theme.buttons.height.md}; padding:${theme.buttons.padding.md}; font-size:${theme.buttons.fontSize.md} }
+        .sigil-button--lg { height:${theme.buttons.height.lg}; padding:${theme.buttons.padding.lg}; font-size:${theme.buttons.fontSize.lg} }
+        .sigil-button--icon { padding:0 }
+        .sigil-button--icon.sigil-button--xs { width:${theme.buttons.height.xs} }
+        .sigil-button--icon.sigil-button--sm { width:${theme.buttons.height.sm} }
+        .sigil-button--icon.sigil-button--md { width:${theme.buttons.height.md} }
+        .sigil-button--icon.sigil-button--lg { width:${theme.buttons.height.lg} }
+        .sigil-button__icon, .sigil-button__spinner { display:inline-flex; align-items:center; justify-content:center; flex:none }
+        .sigil-button__spinner { width:1em; height:1em; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:sigil-button-spin .7s linear infinite }
+        .sigil-button--primary {
+            --sigil-buttons-bg: var(--sigil-buttons-primary-bg, ${theme.colors.primary});
+            --sigil-buttons-color: var(--sigil-buttons-primary-color, ${theme.colors.white});
+            --sigil-buttons-border: transparent;
+            --sigil-buttons-hover-bg: var(--sigil-buttons-primary-hover-bg, ${theme.colors.primaryHover});
+            --sigil-buttons-hover-color: var(--sigil-buttons-primary-color, ${theme.colors.white});
+        }
+        .sigil-button--secondary {
+            --sigil-buttons-bg: var(--sigil-buttons-secondary-bg, ${theme.colors.gray[100]});
+            --sigil-buttons-color: var(--sigil-buttons-secondary-color, ${theme.colors.gray[700]});
+            --sigil-buttons-border: var(--sigil-buttons-secondary-border, ${theme.colors.gray[200]});
+            --sigil-buttons-hover-bg: var(--sigil-buttons-secondary-hover-bg, ${theme.colors.gray[200]});
+            --sigil-buttons-hover-border: var(--sigil-buttons-secondary-hover-border, ${theme.colors.gray[300]});
+            --sigil-buttons-hover-color: var(--sigil-buttons-secondary-color, ${theme.colors.gray[800]});
+        }
+        .sigil-button--ghost {
+            --sigil-buttons-bg: var(--sigil-buttons-ghost-bg, transparent);
+            --sigil-buttons-color: var(--sigil-buttons-ghost-color, ${theme.colors.gray[700]});
+            --sigil-buttons-border: transparent;
+            --sigil-buttons-hover-bg: var(--sigil-buttons-ghost-hover-bg, ${theme.colors.gray[100]});
+            --sigil-buttons-hover-color: var(--sigil-buttons-ghost-hover-color, ${theme.colors.gray[900]});
+        }
+        .sigil-button--text {
+            --sigil-buttons-bg: transparent;
+            --sigil-buttons-color: var(--sigil-buttons-text-color, ${theme.colors.primary});
+            --sigil-buttons-border: transparent;
+            --sigil-buttons-hover-bg: var(--sigil-buttons-text-hover-bg, color-mix(in srgb, ${theme.colors.primary} 9%, transparent));
+            --sigil-buttons-hover-color: var(--sigil-buttons-text-hover-color, ${theme.colors.primary});
+        }
+        .sigil-button--danger {
+            --sigil-buttons-bg: var(--sigil-buttons-danger-bg, ${theme.colors.danger});
+            --sigil-buttons-color: var(--sigil-buttons-danger-color, ${theme.colors.white});
+            --sigil-buttons-border: transparent;
+            --sigil-buttons-hover-bg: var(--sigil-buttons-danger-hover-bg, ${theme.colors.dangerHover});
+            --sigil-buttons-hover-color: var(--sigil-buttons-danger-color, ${theme.colors.white});
+        }
+        .sigil-button.sigil-button--danger-tone {
+            --sigil-buttons-bg: transparent;
+            --sigil-buttons-color: var(--sigil-colors-danger, ${theme.colors.danger});
+            --sigil-buttons-border: color-mix(in srgb, ${theme.colors.danger} 28%, transparent);
+            --sigil-buttons-hover-bg: color-mix(in srgb, ${theme.colors.danger} 10%, transparent);
+            --sigil-buttons-hover-border: color-mix(in srgb, ${theme.colors.danger} 45%, transparent);
+            --sigil-buttons-hover-color: var(--sigil-colors-danger, ${theme.colors.danger});
+        }`,
+        '@keyframes sigil-button-spin { to { transform:rotate(360deg) } }',
         host ? '' : '@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }',
     ].join('\n');
     document.head.appendChild(style);
@@ -155,45 +235,55 @@ export function Card(props, ...children) {
 // --- Button ---
 export function Button(props, ...children) {
     const p = props || {};
-    const variant = p.variant || 'primary';
-    const size = p.size || 'md';
-    const sizes = {
-        sm: { fontSize: theme.fontSizes.sm, padding: theme.spacing[1] + ' ' + theme.spacing[3] },
-        md: { fontSize: theme.fontSizes.base, padding: theme.spacing[2] + ' ' + theme.spacing[4] },
-        lg: { fontSize: theme.fontSizes.lg, padding: theme.spacing[3] + ' ' + theme.spacing[6] },
-    };
-    const variantStyles = {
-        primary: { background: theme.colors.primary, color: theme.colors.white },
-        secondary: { background: theme.colors.gray[100], color: theme.colors.gray[700] },
-        danger: { background: theme.colors.danger, color: 'white' },
-        ghost: { background: 'transparent', color: theme.colors.gray[700] },
-        outline: { background: 'transparent', color: theme.colors.primary, border: '1px solid ' + theme.colors.primary },
-    };
-    const hoverStyles = {
-        primary: { background: theme.colors.primaryHover },
-        secondary: { background: theme.colors.gray[200] },
-        danger: { background: theme.colors.dangerHover },
-        ghost: { background: theme.colors.gray[100] },
-        outline: { background: theme.colors.gray[100] },
-    };
-    const baseStyle = {
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        fontWeight: theme.fontWeights.medium, borderRadius: theme.radii.md,
-        transition: 'all 0.15s ease', border: 'none',
-        cursor: p.disabled ? 'not-allowed' : 'pointer',
-        opacity: p.disabled ? 0.6 : 1,
-    };
-    const currentVariant = variantStyles[variant] || variantStyles.primary;
-    const currentHover = hoverStyles[variant] || hoverStyles.primary;
-    const fullStyle = mergeStyle(mergeStyle(baseStyle, sizes[size] || sizes.md), currentVariant);
+    const requested = p.variant || 'primary';
+    let variant = requested === 'outline' ? 'secondary' : requested;
+    const iconOnly = p.iconOnly === true || variant === 'icon';
+    if (variant === 'icon') variant = 'ghost';
+    if (!['primary', 'secondary', 'ghost', 'text', 'danger'].includes(variant)) variant = 'primary';
+    const danger = p.danger === true || requested === 'danger';
+    const size = ['xs', 'sm', 'md', 'lg'].includes(p.size) ? p.size : 'sm';
+    const loading = p.loading === true;
+    const disabled = p.disabled === true || loading;
 
-    const { variant: _, size: __, style, ...attrs } = p;
-    return h('button', {
-        type: 'button', ...attrs,
-        style: css(mergeStyle(fullStyle, style)) + (typeof style === 'string' ? ';' + style : ''),
-        onMouseEnter(e) { if (!p.disabled) Object.assign(e.currentTarget.style, currentHover); },
-        onMouseLeave(e) { Object.assign(e.currentTarget.style, mergeStyle(fullStyle, style)); },
-    }, ...children);
+    const {
+        variant: _variant, size: _size, style, class: className,
+        icon, iconOnly: _iconOnly, danger: _danger, loading: _loading,
+        loadingLabel, label, ...attrs
+    } = p;
+
+    const classes = ['sigil-button', 'sigil-button--' + variant, 'sigil-button--' + size];
+    if (iconOnly) classes.push('sigil-button--icon');
+    if (danger && variant !== 'danger') classes.push('sigil-button--danger-tone');
+    if (className) classes.push(className);
+
+    const content = [];
+    if (loading) {
+        content.push(h('span', { class: 'sigil-button__spinner', 'aria-hidden': 'true' }));
+    } else if (icon) {
+        const iconWrap = h('span', { class: 'sigil-button__icon', 'aria-hidden': 'true' });
+        if (typeof icon === 'string') iconWrap.appendChild(h('span', {}, icon));
+        else if (icon && typeof icon === 'object') iconWrap.appendChild(icon);
+        content.push(iconWrap);
+    }
+    if (!iconOnly) {
+        if (children.length) content.push(...children);
+        else if (label != null) content.push(String(label));
+    }
+
+    const ariaLabel = p['aria-label'] || (loading
+        ? (loadingLabel || label || undefined)
+        : (iconOnly ? label : undefined));
+    const buttonProps = {
+        ...attrs,
+        type: p.type || 'button',
+        class: classes.join(' '),
+        disabled,
+    };
+    if (ariaLabel) buttonProps['aria-label'] = ariaLabel;
+    if (loading) buttonProps['aria-busy'] = 'true';
+    if (style) buttonProps.style = style;
+
+    return h('button', buttonProps, ...content);
 }
 
 // --- Input ---

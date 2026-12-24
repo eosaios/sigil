@@ -91,13 +91,25 @@ export const ComponentsPage = defineComponent(() => {
             h('h2', { style: 'font-size: 22px; font-weight: 600; color: #111827; margin: 0 0 8px 0;' }, '表单组件'),
             h('p', { style: 'font-size: 14px; color: #6b7280; margin: 0 0 24px 0;' }, 'Button, Input, Textarea, SearchInput, Checkbox, Select'),
             h('div', { style: 'padding: 24px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 16px;' },
-                h('div', { style: 'font-size: 13px; font-weight: 600; color: #6b7280; margin-bottom: 12px;' }, 'Button'),
-                h('div', { style: 'display: flex; gap: 8px; flex-wrap: wrap;' },
+                h('div', { style: 'font-size: 13px; font-weight: 600; color: #6b7280; margin-bottom: 12px;' }, 'Button · 六类形态与四档尺寸（XS 24 / SM 28 / MD 32 / LG 40）'),
+                h('div', { style: 'display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;' },
                     Button({ variant: 'primary' }, 'Primary'),
                     Button({ variant: 'secondary' }, 'Secondary'),
-                    Button({ variant: 'danger' }, 'Danger'),
                     Button({ variant: 'ghost' }, 'Ghost'),
-                    Button({ disabled: true }, 'Disabled')
+                    Button({ variant: 'text' }, 'Text'),
+                    Button({ variant: 'danger' }, 'Danger'),
+                    Button({ variant: 'icon', label: '刷新', icon: '↻' }),
+                    Button({ variant: 'icon', label: '删除', icon: '×', danger: true })
+                ),
+                h('div', { style: 'display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px;' },
+                    Button({ variant: 'primary', size: 'xs' }, 'XS 24'),
+                    Button({ variant: 'primary', size: 'sm' }, 'SM 28'),
+                    Button({ variant: 'primary', size: 'md' }, 'MD 32'),
+                    Button({ variant: 'primary', size: 'lg' }, 'LG 40')
+                ),
+                h('div', { style: 'display: flex; gap: 8px; flex-wrap: wrap;' },
+                    Button({ variant: 'secondary', disabled: true }, 'Disabled'),
+                    Button({ variant: 'primary', loading: true, loadingLabel: '正在保存' }, '保存')
                 )
             ),
             h('div', { style: 'padding: 24px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 16px;' },

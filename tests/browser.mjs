@@ -161,6 +161,99 @@ async function checkBaseStyles(page, url) {
     }
 }
 
+// SigUI Button contract: six forms, four sizes, real focus/loading states, icon + danger composition.
+async function checkButtons(page, url) {
+    await page.route(url + '/button-contract', route => route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><html lang="en" data-sigil-base="host"><head><title>Button contract</title><style>
+            body { margin: 20px; font: 13px/1.55 system-ui; }
+            </style></head><body><main></main></body></html>`
+    }));
+    await page.goto(url + '/button-contract');
+    await page.evaluate(async () => {
+        const { Button } = await import('/runtime/ui.js');
+        const main = document.querySelector('main');
+        const refresh = document.createElement('span');
+        refresh.textContent = '↻';
+        const cases = [
+            ['primary', Button({ variant: 'primary' }, 'Save')],
+            ['secondary', Button({ variant: 'secondary' }, 'Cancel')],
+            ['ghost', Button({ variant: 'ghost' }, 'More')],
+            ['text', Button({ variant: 'text' }, 'Details')],
+            ['danger', Button({ variant: 'danger' }, 'Delete')],
+            ['icon', Button({ variant: 'icon', label: 'Refresh', icon: refresh })],
+            ['icon-danger', Button({ variant: 'icon', label: 'Delete', icon: refresh, danger: true })],
+            ['xs', Button({ variant: 'primary', size: 'xs' }, 'XS')],
+            ['sm', Button({ variant: 'primary', size: 'sm' }, 'SM')],
+            ['md', Button({ variant: 'primary', size: 'md' }, 'MD')],
+            ['lg', Button({ variant: 'primary', size: 'lg' }, 'LG')],
+            ['loading', Button({ variant: 'primary', loading: true, loadingLabel: 'Saving' }, 'Save')],
+            ['focus', Button({ variant: 'secondary' }, 'Focus target')],
+        ];
+        for (const [name, node] of cases) {
+            node.dataset.case = name;
+            main.appendChild(node);
+            main.appendChild(document.createElement('br'));
+        }
+    });
+    const report = await page.evaluate(() => {
+        const read = name => document.querySelector(`[data-case="${name}"]`);
+        const height = name => Math.round(read(name).getBoundingClientRect().height);
+        const icon = read('icon');
+        const dangerIcon = read('icon-danger');
+        const loading = read('loading');
+        return {
+            heights: { xs: height('xs'), sm: height('sm'), md: height('md'), lg: height('lg') },
+            defaultSize: read('primary').className.includes('sigil-button--sm'),
+            variants: ['primary', 'secondary', 'ghost', 'text', 'danger'].every(name =>
+                read(name).className.includes('sigil-button--' + name)),
+            iconOnly: icon.className.includes('sigil-button--icon') && icon.textContent === '' &&
+                icon.getAttribute('aria-label') === 'Refresh',
+            iconDanger: dangerIcon.className.includes('sigil-button--danger-tone') &&
+                dangerIcon.className.includes('sigil-button--icon'),
+            loading: loading.disabled && loading.getAttribute('aria-busy') === 'true' &&
+                loading.getAttribute('aria-label') === 'Saving' && loading.textContent.includes('Save'),
+            loadingSpinner: !!loading.querySelector('.sigil-button__spinner'),
+        };
+    });
+    assert.deepEqual(report.heights, { xs: 24, sm: 28, md: 32, lg: 40 });
+    assert.equal(report.defaultSize, true);
+    assert.equal(report.variants, true);
+    assert.equal(report.iconOnly, true);
+    assert.equal(report.iconDanger, true);
+    assert.equal(report.loading, true);
+    assert.equal(report.loadingSpinner, true);
+
+    // Keyboard focus ring: 2px outline at 2px offset (component rule wins over host base).
+    // Programmatic focus matches focus-visible in both engines; clicking does not paint the ring.
+    await page.locator('[data-case="focus"]').focus();
+    const focus = await page.evaluate(() => {
+        const node = document.activeElement;
+        const style = getComputedStyle(node);
+        return { case: node.dataset.case, width: style.outlineWidth, offset: style.outlineOffset, style: style.outlineStyle };
+    });
+    assert.equal(focus.case, 'focus', 'Tab order should reach the focus target');
+    assert.deepEqual([focus.width, focus.offset, focus.style !== 'none'], ['2px', '2px', true]);
+
+    // Hover is a real state change; disabled/loading buttons do not take hover.
+    const readBackground = name => page.locator(`[data-case="${name}"]`).evaluate(node => getComputedStyle(node).backgroundColor);
+    const before = await readBackground('secondary');
+    await page.locator('[data-case="secondary"]').hover();
+    await page.waitForTimeout(220);
+    const hovered = await readBackground('secondary');
+    assert.notEqual(hovered, before);
+    const loadingBefore = await readBackground('loading');
+    await page.locator('[data-case="loading"]').hover();
+    await page.waitForTimeout(220);
+    assert.equal(await readBackground('loading'), loadingBefore);
+
+    if (!await page.evaluate(() => !!window.axe)) await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
+    const violations = await page.evaluate(async () => (await axe.run()).violations
+        .filter(v => ['serious', 'critical'].includes(v.impact)).map(v => [v.id, v.nodes.slice(0, 2).map(n => n.target)]));
+    assert.deepEqual(violations, []);
+    await page.unroute(url + '/button-contract');
+}
+
 async function run(browserType, url, development) {
     const browser = await browserType.launch();
     const name = browserType.name() + (development ? '-dev' : '-dist');
@@ -172,7 +265,10 @@ async function run(browserType, url, development) {
         page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
         page.on('pageerror', e => { console.error(e); errors.push(e.message); });
         page.on('response', r => { if (r.status() >= 400) errors.push([r.status(),r.url()]); });
-        if (!development) await checkBaseStyles(page, url);
+        if (!development) {
+            await checkBaseStyles(page, url);
+            await checkButtons(page, url);
+        }
         await scenario(page, url, name);
         if (development) {
             const asset = await page.request.get(url + '/src/data/records.js');

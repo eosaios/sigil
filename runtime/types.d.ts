@@ -331,11 +331,26 @@ declare namespace SigUI {
         type?: 'submit' | 'button' | 'reset';
         id?: string;
         'aria-label'?: string;
-        variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'outline';
-        size?: 'sm' | 'md' | 'lg';
+        /**
+         * primary | secondary | ghost | text | danger.
+         * `icon` is shorthand for a ghost icon-only button; `outline` is a legacy alias for secondary.
+         */
+        variant?: 'primary' | 'secondary' | 'ghost' | 'text' | 'danger' | 'icon' | 'outline';
+        /** XS 24px / SM 28px (desktop default) / MD 32px (forms) / LG 40px. */
+        size?: 'xs' | 'sm' | 'md' | 'lg';
+        /** Orthogonal danger semantics; combines with icon-only and the other variants. */
+        danger?: boolean;
+        iconOnly?: boolean;
+        /** Icon node (for example an inline SVG) or a short glyph string. */
+        icon?: Node | string;
+        /** Visible text fallback; required for icon-only buttons when no aria-label is supplied. */
+        label?: string;
+        loading?: boolean;
+        loadingLabel?: string;
         disabled?: boolean;
         onClick?: (event: MouseEvent) => void;
         style?: string | Record<string, string>;
+        class?: string;
     }
     export function Button(props: ButtonProps, ...children: any[]): HTMLElement;
 
