@@ -41,6 +41,14 @@ document.getElementById('app')!.appendChild(Counter());
 
 Sigil inserts imports for referenced, unbound framework names. `h` creates real nodes. A reactive view creates a candidate DOM subtree and patches the mounted nodes. Stable, unique keys enable keyed reordering of ordinary elements. Nested component instances constructed during a parent render are recreated. Store state that must outlive a route above the route view.
 
+SigUI buttons support `primary`, `secondary`, `ghost`, `text`, `danger` and icon-only forms, with `xs` 24px / `sm` 28px / `md` 32px / `lg` 40px sizes and built-in hover, focus-visible, disabled and loading states. The default is the compact desktop `sm` size; use `size="md"` for form actions. Icon-only and danger semantics compose:
+
+```tsx
+<Button variant="icon" label="Refresh" icon={<svg aria-hidden="true">…</svg>} />
+<Button variant="secondary" danger>Remove</Button>
+<Button loading loadingLabel="Saving">Save</Button>
+```
+
 Build output targets a site root. Serve `dist` over HTTP, with an HTML fallback for history routes and real 404s for missing assets. Keep sources and secrets outside `public/`. Only place generated files in the output directory.
 
 ## Verify a pinned checkout

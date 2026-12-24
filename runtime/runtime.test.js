@@ -229,11 +229,33 @@ function test_button_creates_element() {
 }
 
 function test_button_variants() {
-    const variants = ['primary', 'secondary', 'danger', 'ghost', 'outline'];
+    const variants = ['primary', 'secondary', 'danger', 'ghost', 'text', 'icon', 'outline'];
     for (const v of variants) {
         const btn = Button({ variant: v }, v);
         if (btn.tagName !== 'BUTTON') throw new Error('Button variant ' + v + ' should render button');
+        if (!btn.className.includes('sigil-button--')) throw new Error('Button variant class missing for ' + v);
     }
+    if (Button({ variant: 'outline' }, 'Legacy').className.includes('sigil-button--secondary') === false)
+        throw new Error('outline should stay a secondary alias');
+    if (Button({ variant: 'icon', label: 'Refresh' }, '').className.includes('sigil-button--icon') === false)
+        throw new Error('icon variant should be icon-only');
+}
+
+function test_button_sizes_and_states() {
+    for (const size of ['xs', 'sm', 'md', 'lg']) {
+        const btn = Button({ variant: 'secondary', size }, size);
+        if (!btn.className.includes('sigil-button--' + size)) throw new Error('Button size class missing: ' + size);
+    }
+    if (!Button({ variant: 'ghost' }, 'Default').className.includes('sigil-button--sm'))
+        throw new Error('Button should default to the desktop SM size');
+    const icon = Button({ variant: 'icon', label: 'Delete', danger: true }, '');
+    if (!icon.className.includes('sigil-button--danger-tone')) throw new Error('Icon and danger must compose');
+    if (icon.getAttribute('aria-label') !== 'Delete') throw new Error('Icon button needs its accessible name');
+    const loading = Button({ variant: 'primary', loading: true, loadingLabel: 'Saving' }, 'Save');
+    if (loading.getAttribute('aria-busy') !== 'true' || loading.getAttribute('disabled') !== 'true')
+        throw new Error('Loading button must be busy and disabled');
+    if (loading.getAttribute('aria-label') !== 'Saving') throw new Error('Loading button needs its loading label');
+    if (!loading.className.includes('sigil-button--primary')) throw new Error('Loading must keep the visual variant');
 }
 
 function test_button_disabled() {
@@ -331,7 +353,7 @@ const tests = [
     test_define_component,
     test_lifecycle_onMount, test_lifecycle_onUnmount, test_lifecycle_onMount_runs_after_render,
     // UI Components
-    test_button_creates_element, test_button_variants, test_button_disabled,
+    test_button_creates_element, test_button_variants, test_button_disabled, test_button_sizes_and_states,
     test_card_creates_element, test_card_border,
     test_input_creates_element,
     test_badge_creates_element,

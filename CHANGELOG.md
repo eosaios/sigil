@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### UI 0.2.0
+- Rebuilt `Button` around component tokens: six forms (`primary`, `secondary`, `ghost`, `text`, `danger`, icon-only), four heights (`xs` 24px, `sm` 28px, `md` 32px, `lg` 40px), desktop default `sm`, and explicit `danger` + icon composition.
+- Added real `hover`, `active`, `focus-visible` (2px ring, 2px offset), `disabled` and `loading` states without inline mouse handlers. `loading` keeps the label, sets `aria-busy` and accepts `loadingLabel`; icon-only buttons require `aria-label` or `label`.
+- Button colors and sizes are overrideable through `--sigil-buttons-*` CSS variables, so hosts can map their own brand theme while embedded pages keep `data-sigil-base="host"`.
+
 ### UI 0.1.1
 - Add an optional host stylesheet mode for embedded interfaces. Standalone pages keep their default reset and keyboard focus styles.
 
