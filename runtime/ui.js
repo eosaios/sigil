@@ -1,7 +1,7 @@
 // Copyright (c) 2026 DreamSailing
 // SPDX-License-Identifier: MIT
 
-// Sigil UI Component Library — v0.1.0
+// Sigil UI Component Library — v0.1.1
 // Headless + inline styles, zero external dependencies
 
 import { h, signal, computed, defineComponent, range } from '/@runtime';
@@ -50,11 +50,31 @@ function css(obj) {
     style.id = 'sigil-global';
     const bg = theme.colors.gray[50];
     const fg = theme.colors.gray[900];
-    style.textContent = [
+    // Embedded applications may own typography, native controls and keyboard focus.
+    const host = document.documentElement?.getAttribute('data-sigil-base') === 'host';
+    const base = host ? [] : [
         '*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }',
         'body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; color: ' + fg + '; background: ' + bg + '; line-height: 1.5; }',
         'input, button, textarea, select { font: inherit; }',
         'button { cursor: pointer; border: none; }',
+        `:focus-visible { outline: 3px solid ${theme.colors.primary} !important; outline-offset: 2px }`,
+    ];
+    style.textContent = [
+        ...base,
+        `.sg-filter { --sg-accent:var(--sigil-filter-accent,${theme.colors.primary}); --sg-gap:var(--sigil-filter-gap,.625rem); color:${theme.colors.gray[900]}; min-width:0; max-width:100% }
+        .sg-filter .sg-row:not([hidden]) { display:flex; align-items:flex-end; gap:var(--sg-gap); flex-wrap:wrap; min-width:0 }
+        .sg-filter .sg-row:not(:empty) + .sg-row:not(:empty), .sg-filter form + .sg-row:not(:empty) { margin-top:var(--sg-gap) }
+        .sg-filter .sg-field { flex:1 1 11rem; min-width:0; max-width:100%; display:grid; gap:.25rem; grid-template-columns:minmax(0,1fr) }
+        .sg-filter .sg-range { display:grid; gap:var(--sg-gap); grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr)) }
+        .sg-filter :is(input,select,button) { box-sizing:border-box; font:inherit; min-width:0; max-width:100%; min-height:2.25rem; background:${theme.colors.white}!important; color:inherit!important; border:1px solid ${theme.colors.gray[300]}!important; border-radius:var(--sigil-filter-radius,${theme.radii.md})!important; padding:.4em .75em!important }
+        .sg-filter input[type=search] { padding-inline-start:2.5em!important }
+        .sg-filter button { overflow-wrap:anywhere; cursor:pointer }
+        .sg-filter button:hover,.sg-filter .sg-chip { border-color:var(--sg-accent)!important; color:var(--sg-accent)!important }
+        .sg-filter button[type=submit] { background:var(--sg-accent)!important; color:var(--sigil-filter-on-accent,${theme.colors.white})!important }
+        .sg-filter :is(button,input,select):focus-visible { outline:2px solid var(--sg-accent)!important; outline-offset:2px }
+        .sg-filter.sg-drawer .sg-field { flex-basis:100% }
+        .sg-filter.sg-compact .sg-field { flex-basis:7rem }
+        .sg-filter.sg-compact input[type=search]::-webkit-search-cancel-button { display:none }`,
         '@media (max-width: 640px) { .sigil-responsive-grid { grid-template-columns: 1fr !important; } }',
         '@media (max-width: 768px) { .sigil-responsive-flex { flex-direction: column !important; gap: ' + theme.spacing[3] + ' !important; } }',
         `[data-sigil-theme=dark] {
@@ -65,7 +85,6 @@ function css(obj) {
             --sigil-colors-gray-700:#d7e5f9; --sigil-colors-gray-800:#e6efff; --sigil-colors-gray-900:#f5f9ff;
             --sigil-colors-primary:#9bc3ff; --sigil-colors-primary-hover:#bdd7ff;
         }
-        :focus-visible { outline: 3px solid ${theme.colors.primary} !important; outline-offset: 2px }
         .sigil-shell { display:grid; min-height:100dvh; grid-template-columns:var(--sigil-sidebar,15rem) minmax(0,1fr) }
         .sigil-shell > aside { padding:1.25rem; background:${theme.colors.white}; border-right:1px solid ${theme.colors.gray[200]} }
         .sigil-shell > main { padding:clamp(1rem,3vw,3rem); min-width:0 }
@@ -84,7 +103,7 @@ function css(obj) {
         .sigil-tree ul { list-style:none; padding-inline-start:1rem }
         @media(max-width:760px) { .sigil-shell { grid-template-columns:minmax(0,1fr) } .sigil-shell > aside { padding:1rem } }
         @media(prefers-reduced-motion:reduce) { .sigil-shell * { transition:none !important; animation:none !important } }`,
-        '@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }',
+        host ? '' : '@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }',
     ].join('\n');
     document.head.appendChild(style);
 })();
@@ -1078,4 +1097,157 @@ export function Popover({ label, id }, ...children) {
             panel.style.maxHeight = '48dvh';
         } }, label),
         h('div', { id, popover: 'auto', class: 'sigil-overlay sigil-popover', role: 'group', 'aria-label': label }, ...children));
+}
+
+// Filter layouts share native controls and a single draft/commit boundary.
+export function FilterForm(props) { return filterPanel('form', props); }
+export function FilterToolbar(props) { return filterPanel('toolbar', props); }
+export function FilterDrawer(props) { return filterPanel('drawer', props); }
+export function CompactSearch(props) { return filterPanel('compact', props); }
+
+export function FilterChip({ label, onRemove }) {
+    return h('button', { type: 'button', class: 'sg-chip', onClick: onRemove },
+        label, h('span', { 'aria-hidden': 'true' }, ' ×'));
+}
+
+function filterPanel(layout, { fields, onQuery, initial = {}, labels = {}, mode }) {
+    const text = { apply: 'Apply', reset: 'Reset', more: 'More filters', less: 'Less',
+        close: 'Close', clear: 'Clear', from: 'From', to: 'To', ...labels };
+    const instant = (mode ?? (['toolbar', 'compact'].includes(layout) ? 'instant' : 'manual')) === 'instant';
+    const action = (title, onClick) => h('button', { type: 'button', onClick }, title);
+    const row = h('div', { class: 'sg-row' });
+    const extra = h('div', { class: 'sg-row', hidden: true });
+    const chips = h('div', { class: 'sg-row' });
+    const status = h('div', { role: 'status' });
+    const root = h('div', { class: 'sg-filter sg-' + layout });
+    const form = h('form', { role: 'search' }, row);
+    const entries = fields.map(field => {
+        const { name, label, type = 'search', options = [], control, placeholder } = field;
+        const attrs = { 'aria-label': label, autocomplete: 'off' };
+        const wrap = h('div', { class: 'sg-field' });
+        if (layout === 'form' || layout === 'drawer') wrap.append(label);
+        if (control) wrap.append(control);
+        else if (type === 'range') {
+            wrap.append(h('div', { class: 'sg-range' }, [text.from, text.to].map(side =>
+                h('input', { type: 'date', 'aria-label': label + ' ' + side }))));
+        } else if (type === 'select' || type === 'multi') {
+            wrap.append(Select({ ...attrs, multiple: type === 'multi',
+                options: type === 'multi' ? options : [{ value: '', label: placeholder || label }, ...options] }));
+        } else {
+            const search = SearchInput({ ...attrs, placeholder: placeholder || label });
+            search.querySelector('input').type = 'search';
+            wrap.append(search);
+        }
+        (field.more && layout !== 'drawer' ? extra : row).append(wrap);
+        const [first, last] = wrap.querySelectorAll('input,select');
+        const write = value => {
+            if (first.multiple) {
+                for (const opt of first.options) opt.selected = (value || []).includes(opt.value);
+            } else if (last) {
+                first.value = value?.[0] || '';
+                last.value = value?.[1] || '';
+                last.removeAttribute('min');
+            } else first.value = value ?? '';
+        };
+        if (!control || name in initial) write(initial[name]);
+        const read = () => first.multiple ? Array.from(first.selectedOptions, o => o.value)
+            : last ? [first.value, last.value] : first.value;
+        return { name, label, first, last, read, write };
+    });
+    let committed;
+    function sync() {
+        committed = Object.fromEntries(entries.map(e => [e.name, e.read()]));
+        chips.replaceChildren();
+        if (layout === 'compact') return;
+        for (const entry of entries) {
+            const { first, label, last } = entry;
+            const value = entry.read();
+            if (Array.isArray(value) ? !value.some(Boolean) : !value) continue;
+            const display = first.options ? Array.from(first.selectedOptions, o => o.text).join(', ')
+                : last ? value.map(v => v || '…').join(' – ') : value;
+            const chip = FilterChip({ label: label + ' · ' + display, onRemove() {
+                entry.write();
+                submit();
+                (drawer ? trigger : first.closest('[hidden]') ? toggle : first).focus();
+            } });
+            chip.setAttribute('aria-label', text.clear + ' ' + chip.textContent);
+            chips.append(chip);
+        }
+    }
+    function submit() {
+        for (const { first, last } of entries) {
+            if (last) {
+                last.min = first.value;
+                if (!last.validity.valid && extra.contains(last) && extra.hidden) toggle.click();
+            }
+        }
+        if (!form.reportValidity()) return false;
+        commit();
+        return true;
+    }
+    function commit() {
+        sync();
+        onQuery(structuredClone(committed));
+    }
+    const toggle = action(text.more, () => {
+        extra.hidden = !extra.hidden;
+        toggle.textContent = extra.hidden ? text.more : text.less;
+        toggle.setAttribute('aria-expanded', String(!extra.hidden));
+    });
+    if (extra.childElementCount) {
+        toggle.setAttribute('aria-expanded', 'false');
+        row.append(toggle);
+        form.append(extra);
+    }
+    const reset = action(layout === 'compact' ? text.clear : text.reset, () => {
+        entries.forEach(e => e.write());
+        if (instant || !drawer) commit();
+        entries[0]?.first.focus();
+    });
+    const actions = h('div', { class: 'sg-row' }, reset);
+    if (!instant) actions.append(h('button', { type: 'submit' }, text.apply));
+    (layout === 'form' || layout === 'drawer' ? form : row).append(actions);
+    const drawer = layout === 'drawer' && Drawer({ title: text.more, closeLabel: text.close,
+        onClose() {
+            entries.forEach(e => e.write(committed[e.name]));
+            trigger.focus();
+        } }, form);
+    const trigger = action(text.more, () => {
+        root.append(drawer);
+        drawer.showModal();
+        entries[0]?.first.focus();
+    });
+    if (drawer) {
+        drawer.onkeydown = event => {
+            if (event.key === 'Escape' && !event.isComposing) {
+                event.preventDefault();
+                drawer.close();
+            }
+        };
+        root.append(trigger);
+    }
+    else root.append(form);
+    root.append(chips, status);
+    form.noValidate = true;
+    form.onsubmit = event => {
+        event.preventDefault();
+        if (submit() && drawer) drawer.close();
+    };
+    form.oninput = event => {
+        if (instant && !event.isComposing) submit();
+    };
+    form.oncompositionend = () => {
+        // Some engines emit the final input after compositionend.
+        if (instant) setTimeout(() => {
+            if (root.isConnected && entries.some(e =>
+                JSON.stringify(e.read()) !== JSON.stringify(committed[e.name]))) submit();
+        }, 0);
+    };
+    root.sync = sync;
+    root.setStatus = (message, busy = false) => {
+        form.setAttribute('aria-busy', String(busy));
+        status.textContent = message;
+    };
+    sync();
+    return root;
 }

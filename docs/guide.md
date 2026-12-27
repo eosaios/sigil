@@ -58,3 +58,5 @@ The sample assumes an application-provided text endpoint. Validate structured re
 4. Reference entries as `<script type="module" src="/src/entry.tsx"></script>` or import them in a module script. The CLI uses [html5gum](licenses/html5gum.txt) to locate script elements. Mark a development-only script with `data-sigil-dev` to remove the entire element from static builds. Upgrade older reload scripts by adding the marker. Text mentioning `/@reload` no longer triggers removal.
 5. Use an empty destination on the first build. Subsequent builds replace only directories marked `.sigil-build`. The debug server includes inline maps. Production keeps runtime license headers and omits embedded application sources. Configure the static host for route fallback.
 6. JSX and `h(Component, props, ...children)` supply both `props.children` as an array and variadic children. A Fragment wraps content in a `span` with `display: contents`. Use native table structure. Do not cache a disposed component node for reuse.
+
+[Search and filter layouts](filters.md)
