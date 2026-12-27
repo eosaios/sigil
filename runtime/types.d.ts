@@ -806,3 +806,32 @@ declare const deepEqual: typeof Sigil.deepEqual;
 declare const createEventEmitter: typeof Sigil.createEventEmitter;
 declare const createValidator: typeof Sigil.createValidator;
 declare const validators: typeof Sigil.validators;
+
+declare namespace SigUI {
+    type FilterValues = Record<string, string | string[]>;
+    interface FilterProps {
+        fields: {
+            name: string; label: string; type?: 'search' | 'select' | 'multi' | 'range';
+            options?: (string | { label: string; value: string })[];
+            placeholder?: string; more?: boolean; control?: HTMLInputElement | HTMLSelectElement;
+        }[];
+        mode?: 'instant' | 'manual';
+        initial?: FilterValues;
+        labels?: Partial<Record<'apply' | 'reset' | 'clear' | 'more' | 'less' | 'from' | 'to' | 'close', string>>;
+        onQuery(values: FilterValues): void;
+    }
+    interface FilterPanel extends HTMLDivElement {
+        sync(): void;
+        setStatus(message: string, busy?: boolean): void;
+    }
+    function FilterForm(props: FilterProps): FilterPanel;
+    function FilterToolbar(props: FilterProps): FilterPanel;
+    function FilterDrawer(props: FilterProps): FilterPanel;
+    function CompactSearch(props: FilterProps): FilterPanel;
+    function FilterChip(props: { label: string; onRemove(): void }): HTMLButtonElement;
+}
+declare const FilterForm: typeof SigUI.FilterForm;
+declare const FilterToolbar: typeof SigUI.FilterToolbar;
+declare const FilterDrawer: typeof SigUI.FilterDrawer;
+declare const CompactSearch: typeof SigUI.CompactSearch;
+declare const FilterChip: typeof SigUI.FilterChip;

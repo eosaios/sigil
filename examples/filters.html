@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Copyright (c) 2026 DreamSailing · SPDX-License-Identifier: MIT -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sigil · Search and filters</title>
+<style>
+main { max-width:64rem; margin:auto; padding:clamp(1rem,4vw,3rem); }
+section { padding:1.25rem; border-radius:1rem; margin:1.25rem 0; background:var(--sigil-colors-white,white); color:var(--sigil-colors-gray-900,#172333) }
+h2 { font-size:1rem; margin-bottom:1rem }
+main[data-brand=forest] { --sigil-filter-accent:#126249; --sigil-filter-gap:.5rem; --sigil-filter-radius:6px }
+main[data-brand=forest][data-sigil-theme=dark] { --sigil-filter-accent:#96e2c6 }
+main[data-brand=iris] { --sigil-filter-accent:#6641b6; --sigil-filter-gap:1rem; --sigil-filter-radius:18px }
+main[data-brand=iris][data-sigil-theme=dark] { --sigil-filter-accent:#ccbbff }
+main[data-sigil-theme=dark] { background:#0e1622; color:white }
+main>button { padding:.4rem .8rem; border-radius:.4rem; margin:.6rem .4rem .3rem 0 }
+output { display:block; font-size:.875rem; margin-top:1rem; overflow-wrap:anywhere }
+</style>
+<main data-brand="forest">
+<h1>Search &amp; filters</h1>
+<button id="brand">Forest / Iris</button><button id="scheme">Light / Dark</button>
+</main>
+<script type="importmap">{"imports":{"/@runtime":"../runtime/runtime.js"}}</script>
+<script type="module">
+import { FilterForm, FilterToolbar, FilterDrawer, CompactSearch } from '../runtime/ui.js';
+const main = document.querySelector('main');
+document.querySelector('#brand').onclick = () => main.dataset.brand = main.dataset.brand === 'forest' ? 'iris' : 'forest';
+document.querySelector('#scheme').onclick = () => main.dataset.sigilTheme = main.dataset.sigilTheme === 'dark' ? 'light' : 'dark';
+const fields = [
+    { name:'q', label:'Title', placeholder:'Search titles' },
+    { name:'status', label:'Status', type:'select', options:['Open','Done'] },
+    { name:'team', label:'Teams', type:'multi', options:['Studio','Lab'], more:true },
+    { name:'date', label:'Created', type:'range', more:true }
+];
+const rows = [
+    ['Sketch','Open','Studio','2026-03-10'], ['Prototype','Done','Lab','2026-04-01'],
+    ['Review','Open','Lab','2026-04-12']
+];
+for (const [title, layout] of Object.entries({ FilterForm, FilterToolbar, FilterDrawer, CompactSearch })) {
+    const section = document.createElement('section');
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    const output = document.createElement('output');
+    let timer;
+    const panel = layout({
+        fields: layout === CompactSearch ? fields.slice(0,1) : fields,
+        onQuery({ q, status, team, date:[start,end]=[] }) {
+            panel.setStatus('Searching…', true);
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const matches = rows.filter(([name,state,group,created]) =>
+                    name.toLowerCase().includes(q.toLowerCase()) && (!status || status === state)
+                    && (!team?.length || team.includes(group)) && (!start || created >= start) && (!end || created <= end));
+                output.textContent = matches.map(row => row[0]).join(' · ');
+                panel.setStatus(matches.length ? '' : 'No results');
+            }, 150);
+        }
+    });
+    output.textContent = rows.map(row => row[0]).join(' · ');
+    section.append(heading,panel,output);
+    main.append(section);
+}
+</script>
+</html>
