@@ -18,3 +18,10 @@ const invalid = <Button variant="busy" />;
 result.value.toFixed();
 // @ts-expect-error invalid column access
 DataTable({ rows: [{ id: 0 }], label: 'Test', rowKey: row => row.missing, columns: [] });
+
+import { Welcome } from '../runtime/welcome.js';
+const welcome = Welcome({name:'Atlas', logo:'atlas.svg', mode:'screen', onAction: id => id.toUpperCase()});
+welcome.show({id:'setup', title:'Setup', actions:[{id:'begin',kind:'primary',label:'Start'}]});
+// @ts-expect-error preview uses a declared color scheme
+welcome.update({id:'scheme',title:'Choose',actions:[],choices:{items:[{id:'x', label:'Preview', preview:'invalid'}],selected:'x'}});
+welcome.dispose();
