@@ -17,24 +17,34 @@ for (const engine of [chromium, webkit]) {
         await page.goto('https://filters.test/examples/filters.html');
         assert.deepEqual(errors, []);
         const form = page.locator('.sg-form');
+        assert.ok(await form.getByText('Reset').isDisabled());
         await form.locator('select').first().selectOption('Open');
         assert.equal(await form.locator('.sg-chip').count(), 0);
+        assert.ok(await form.getByText('Reset').isDisabled());
         await form.getByText('More filters').click();
         await form.locator('select').last().selectOption(['Studio','Lab']);
         await form.locator('input[type=date]').first().fill('2026-04-01');
         await form.getByText('Apply').click();
         await page.waitForSelector('output:text-is("Review")');
+        assert.ok(await form.getByText('Reset').isEnabled());
         await form.getByText('Reset').click();
         assert.equal(await form.locator('.sg-chip').count(), 0);
+        assert.ok(await form.getByText('Reset').isDisabled());
         const bar = page.locator('.sg-toolbar');
+        assert.ok(await bar.getByText('Reset').isDisabled());
         await bar.locator('select').first().selectOption('Done');
+        assert.ok(await bar.getByText('Reset').isEnabled());
         await bar.locator('.sg-chip').press('Enter');
         assert.equal(await bar.locator('select').first().inputValue(), '');
+        assert.ok(await bar.getByText('Reset').isDisabled());
         const compact = page.locator('.sg-compact');
+        assert.ok(await compact.getByText('Clear').isDisabled());
         await compact.locator('input').fill('zzz');
         await compact.getByText('No results').waitFor();
+        assert.ok(await compact.getByText('Clear').isEnabled());
         await compact.getByText('Clear').click();
         assert.equal(await compact.locator('input').inputValue(), '');
+        assert.ok(await compact.getByText('Clear').isDisabled());
         const drawer = page.locator('.sg-drawer');
         const open = drawer.locator(':scope > button').first();
         for (const width of [1280, 320]) {
@@ -54,7 +64,9 @@ for (const engine of [chromium, webkit]) {
             assert.equal(await drawer.locator('input').first().inputValue(), '');
             await drawer.locator('input').first().fill('Review');
             await drawer.getByText('Apply').click();
+            assert.ok(await drawer.getByText('Reset').isEnabled());
             await drawer.locator('.sg-chip').click();
+            assert.ok(await drawer.getByText('Reset').isDisabled());
         }
         assert.deepEqual(errors, []);
         console.log(engine.name(), 'passed');
