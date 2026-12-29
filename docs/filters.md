@@ -39,7 +39,8 @@ An existing input or select can be passed as control. After restoring values
 externally call filters.sync() to refresh chips without querying. Initial values
 do not fire onQuery. Use labels for translated actions (see SigUI.FilterProps).
 Set mode to instant or manual. Enter submits, removing a chip commits immediately.
-Reset clears all fields. Manual drawer reset edits the draft until Apply.
+Reset clears all fields and stays disabled while no condition is set.
+Manual drawer reset edits the draft until Apply.
 The caller owns persistence, debouncing, cancellation, paging and results.
 Use filters.setStatus('Loading', true) then filters.setStatus('No results')
 or filters.setStatus('') when done. Do not put filters inside another form.

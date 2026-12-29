@@ -69,6 +69,7 @@ function css(obj) {
         .sg-filter :is(input,select,button) { box-sizing:border-box; font:inherit; min-width:0; max-width:100%; min-height:2.25rem; background:${theme.colors.white}!important; color:inherit!important; border:1px solid ${theme.colors.gray[300]}!important; border-radius:var(--sigil-filter-radius,${theme.radii.md})!important; padding:.4em .75em!important }
         .sg-filter input[type=search] { padding-inline-start:2.5em!important }
         .sg-filter button { overflow-wrap:anywhere; cursor:pointer }
+        .sg-filter button:disabled { opacity:.6; cursor:not-allowed }
         .sg-filter button:hover,.sg-filter .sg-chip { border-color:var(--sg-accent)!important; color:var(--sg-accent)!important }
         .sg-filter button[type=submit] { background:var(--sg-accent)!important; color:var(--sigil-filter-on-accent,${theme.colors.white})!important }
         .sg-filter :is(button,input,select):focus-visible { outline:2px solid var(--sg-accent)!important; outline-offset:2px }
@@ -1155,9 +1156,12 @@ function filterPanel(layout, { fields, onQuery, initial = {}, labels = {}, mode 
         return { name, label, first, last, read, write };
     });
     let committed;
+    const hasCondition = () => Object.values(committed)
+        .some(value => Array.isArray(value) ? value.some(Boolean) : value);
     function sync() {
         committed = Object.fromEntries(entries.map(e => [e.name, e.read()]));
         chips.replaceChildren();
+        reset.disabled = !hasCondition();
         if (layout === 'compact') return;
         for (const entry of entries) {
             const { first, label, last } = entry;
