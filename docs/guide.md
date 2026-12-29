@@ -50,6 +50,52 @@ The sample assumes an application-provided text endpoint. Validate structured re
 - Conditionally render `Dialog` or `Drawer` with `title` and `onClose`. Clear the controlling signal in `onClose`. Use `Popover` with a unique `id` and trigger `label`. These components require native dialog and popover support. Do not nest interactive controls inside the trigger.
 - Set `document.documentElement.dataset.sigilTheme` to `dark` or `light`. Override CSS variables on the root or a subtree. Examples include `--sigil-colors-primary`, `--sigil-colors-gray-900`, `--sigil-radii-md`, `--sigil-spacing-4` and `--sigil-sidebar`. Check both contrast and focus after changing tokens. Legacy controls still include inline styles and a shared global reset.
 
+## Color roles
+
+[Palette CSS](../runtime/palette.css) is opt-in. Copy it to the app's `public/` directory, link it from the entry page and mark a control group with `data-sigil-palette`. Supply overrides on that element. An ordinary inline Button can use the action pair without changing the white surface on its parent card.
+
+```tsx
+<section data-sigil-palette="editor">
+    <Button data-sigil-action="primary">Save</Button>
+    <Button data-sigil-action="primary" disabled>Unavailable</Button>
+    <a data-sigil-link="help" href="#help">Help</a>
+    <Badge variant="success">Saved</Badge>
+</section>
+```
+
+```css
+[data-sigil-palette="editor"] {
+    --sigil-action: #204862;
+    --sigil-on-action: #fff;
+    --sigil-action-hover: #12394d;
+    --sigil-focus: #106195;
+    --sigil-link: #234d7b;
+    --sigil-status-success-bg: #d6f1e5;
+    --sigil-status-success-color: #15553b;
+}
+@media (prefers-color-scheme: dark) {
+    [data-sigil-palette="editor"] {
+        --sigil-action: #bedff7;
+        --sigil-on-action: #101e2a;
+        --sigil-action-hover: #e1f1fc;
+        --sigil-focus: #9bccf2;
+        --sigil-link: #bedff7;
+    }
+}
+```
+
+Match the surface and the effective theme of the host. Use a media query only in system mode. For an explicit theme or a user palette place the corresponding values on the group. The following roles can be set independently.
+
+| Element | Custom properties and behavior |
+| --- | --- |
+| Primary Button | `--sigil-action`, `--sigil-on-action` and `--sigil-action-hover` feed the primary background, foreground and hover background. Put `data-sigil-action="primary"` on the inline Button. Class-based Buttons can read the same `--sigil-buttons-primary-*` values directly. |
+| Accent and link | `data-sigil-accent` uses `--sigil-accent`. `data-sigil-link` uses `--sigil-link` and an underline. |
+| Selectable item | `data-sigil-option` uses `--sigil-hover`. Selected, pressed or current-page items use `--sigil-selected`, `--sigil-on-selected` and stronger type. Use the appropriate native or ARIA state and preserve the control's keyboard behavior. |
+| Keyboard and disabled | `--sigil-focus` controls the outline. Disabled actions use `--sigil-disabled`, `--sigil-on-disabled` and `--sigil-disabled-opacity` (1 by default). Test focus against both the control and its surroundings. |
+| Status | Badge, Alert and showToast read `--sigil-status-{info,success,warning,danger}-{bg,color,border}` with their original fallback colors. Badge uses the first two slots. Toasts attach to the body, so define their variables there. These slots work independently of the optional stylesheet. |
+
+Keep text or a meaningful symbol alongside color. Leave user content out of the control group. Exercise changes on actual controls with `npm run test:palette` in Chromium and WebKit.
+
 ## Upgrading a 0.1.0 checkout
 
 1. Pin a commit, use its `Cargo.lock` with `--locked` and rebuild the binary whenever runtime sources change. The compatible tested pair is swc_core 0.87.28 and serde 1.0.204. Keep the serde pin while using this SWC line.

@@ -19,6 +19,12 @@ const theme = {
         white: '#ffffff',
         black: '#000000',
     },
+    status: {
+        info: { bg: '#dbeafe', color: '#1e40af', border: '#3b82f6' },
+        success: { bg: '#dcfce7', color: '#166534', border: '#22c55e' },
+        warning: { bg: '#fef3c7', color: '#92400e', border: '#f59e0b' },
+        danger: { bg: '#fee2e2', color: '#991b1b', border: '#ef4444' },
+    },
     radii: { sm: '6px', md: '8px', lg: '12px', full: '9999px' },
     shadows: { sm: '0 1px 2px rgba(0,0,0,0.05)', md: '0 4px 6px -1px rgba(0,0,0,0.1)', lg: '0 10px 15px -3px rgba(0,0,0,0.1)' },
     fontSizes: { xs: '12px', sm: '14px', base: '16px', lg: '18px', xl: '20px', '2xl': '24px', '3xl': '30px', '4xl': '36px' },
@@ -240,14 +246,9 @@ export function Textarea(props) {
 export function Badge(props, ...children) {
     const p = props || {};
     const variant = p.variant || 'default';
-    const colorMap = {
-        default: { bg: theme.colors.gray[100], color: theme.colors.gray[700] },
-        success: { bg: '#dcfce7', color: '#166534' },
-        danger: { bg: '#fee2e2', color: '#991b1b' },
-        warning: { bg: '#fef3c7', color: '#92400e' },
-        info: { bg: '#dbeafe', color: '#1e40af' },
-    };
-    const c = colorMap[variant] || colorMap.default;
+    const c = Object.hasOwn(theme.status, variant)
+        ? theme.status[variant]
+        : { bg: theme.colors.gray[100], color: theme.colors.gray[700] };
     return h('span', { style: css(mergeStyle({ display: 'inline-flex', alignItems: 'center', padding: theme.spacing[1] + ' ' + theme.spacing[3], borderRadius: theme.radii.full, fontSize: theme.fontSizes.xs, fontWeight: theme.fontWeights.bold, background: c.bg, color: c.color, letterSpacing: '0.05em', textTransform: 'uppercase' }, p.style)) }, ...children);
 }
 
@@ -409,13 +410,8 @@ export function showToast(message, opts) {
     opts = opts || {};
     var variant = opts.variant || 'info';
     var duration = opts.duration || 3000;
-    var colorMap = {
-        success: { bg: '#dcfce7', border: '#22c55e', color: '#166534' },
-        danger: { bg: '#fee2e2', border: '#ef4444', color: '#991b1b' },
-        warning: { bg: '#fef3c7', border: '#f59e0b', color: '#92400e' },
-        info: { bg: '#dbeafe', border: '#3b82f6', color: '#1e40af' },
-    };
-    var c = colorMap[variant] || colorMap.info;
+    const tone = Object.hasOwn(theme.status, variant) ? variant : 'info';
+    const c = theme.status[tone];
     var toast = h('div', { style: css({
         background: c.bg, borderLeft: '4px solid ' + c.border,
         borderRadius: theme.radii.md, padding: theme.spacing[3] + ' ' + theme.spacing[4],
@@ -570,20 +566,16 @@ export function Pagination(props) {
 export function Alert(props, ...children) {
     var p = props || {};
     var variant = p.variant || 'info';
-    var colorMap = {
-        success: { bg: '#dcfce7', border: '#22c55e', color: '#166534', icon: '\u2713' },
-        danger: { bg: '#fee2e2', border: '#ef4444', color: '#991b1b', icon: '\u26A0' },
-        warning: { bg: '#fef3c7', border: '#f59e0b', color: '#92400e', icon: '\u26A0' },
-        info: { bg: '#dbeafe', border: '#3b82f6', color: '#1e40af', icon: '\u2139' },
-    };
-    var c = colorMap[variant] || colorMap.info;
+    const tone = Object.hasOwn(theme.status, variant) ? variant : 'info';
+    const c = theme.status[tone];
+    const icons = { success: '\u2713', danger: '\u26A0', warning: '\u26A0', info: '\u2139' };
     return h('div', { style: css(mergeStyle({
         background: c.bg, borderLeft: '4px solid ' + c.border,
         borderRadius: theme.radii.md, padding: theme.spacing[4],
         color: c.color, fontSize: theme.fontSizes.sm,
         display: 'flex', gap: theme.spacing[3], alignItems: 'flex-start',
     }, p.style)) },
-        h('span', { style: css({ fontSize: theme.fontSizes.lg, lineHeight: '1', flexShrink: '0' }) }, c.icon),
+        h('span', { style: css({ fontSize: theme.fontSizes.lg, lineHeight: '1', flexShrink: '0' }) }, icons[tone]),
         h('div', { style: css({ flex: 1 }) }, ...children)
     );
 }

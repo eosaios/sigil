@@ -1,0 +1,55 @@
+/* Copyright (c) 2026 DreamSailing
+ * SPDX-License-Identifier: MIT
+ * Optional color roles. Scope to a control group, not to user content.
+ */
+:where([data-sigil-palette]) {
+    --sigil-ring: var(--sigil-focus, var(--sigil-colors-primary, #2458bc));
+    --sigil-buttons-primary-bg: var(--sigil-action, var(--sigil-colors-primary, #2458bc));
+    --sigil-buttons-primary-color: var(--sigil-on-action, var(--sigil-colors-white, #fff));
+    --sigil-buttons-primary-hover-bg: var(--sigil-action-hover, var(--sigil-colors-primary-hover, #2563eb));
+    --sigil-buttons-text-color: var(--sigil-link, var(--sigil-colors-primary, #2458bc));
+    --sigil-buttons-text-hover-color: var(--sigil-buttons-text-color);
+    --sigil-buttons-text-hover-bg: var(--sigil-hover, var(--sigil-colors-gray-100, #f3f4f6));
+}
+
+/* The inline Button uses the older color slots. Remap them on that
+   button alone so an inverted action cannot change the card surface. */
+[data-sigil-palette] [data-sigil-action=primary] {
+    --sigil-colors-primary: var(--sigil-buttons-primary-bg);
+    --sigil-colors-primary-hover: var(--sigil-buttons-primary-hover-bg);
+    --sigil-colors-white: var(--sigil-buttons-primary-color);
+}
+[data-sigil-palette] [data-sigil-accent] {
+    color: var(--sigil-accent, var(--sigil-colors-primary, #2458bc));
+}
+[data-sigil-palette] [data-sigil-link] {
+    color: var(--sigil-buttons-text-color);
+    text-decoration: underline;
+    text-underline-offset: .18em;
+}
+[data-sigil-palette] [data-sigil-option]:not(:disabled):hover {
+    background-color: var(--sigil-hover, var(--sigil-colors-gray-100, #f3f4f6));
+}
+[data-sigil-palette] [data-sigil-option]:is([aria-selected=true], [aria-current=page], [aria-pressed=true]) {
+    background-color: var(--sigil-selected, var(--sigil-colors-gray-100, #f3f4f6));
+    color: var(--sigil-on-selected, inherit);
+    font-weight: 600;
+}
+
+/* The base focus outline and inline disabled opacity precede the
+   palette API. Keep these overrides local to opted-in controls. */
+[data-sigil-palette] :is(.sigil-button, [data-sigil-action], [data-sigil-link], [data-sigil-option]):focus-visible {
+    outline: 2px solid var(--sigil-ring) !important;
+    outline-offset: 2px !important;
+}
+[data-sigil-palette] :is(.sigil-button, [data-sigil-action]):disabled {
+    opacity: var(--sigil-disabled-opacity, 1) !important;
+    background: var(--sigil-disabled, var(--sigil-colors-gray-100, #f3f4f6)) !important;
+    color: var(--sigil-on-disabled, var(--sigil-colors-gray-600, #4b5563)) !important;
+}
+
+@media (forced-colors: active) {
+    [data-sigil-palette] :is(.sigil-button, [data-sigil-action], [data-sigil-link], [data-sigil-option]):focus-visible {
+        outline-color: Highlight !important;
+    }
+}
