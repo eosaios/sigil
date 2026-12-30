@@ -104,3 +104,37 @@ Keep text or a meaningful symbol alongside color. Leave user content out of the 
 4. Reference entries as `<script type="module" src="/src/entry.tsx"></script>` or import them in a module script. The CLI uses [html5gum](licenses/html5gum.txt) to locate script elements. Mark a development-only script with `data-sigil-dev` to remove the entire element from static builds. Upgrade older reload scripts by adding the marker. Text mentioning `/@reload` no longer triggers removal.
 5. Use an empty destination on the first build. Subsequent builds replace only directories marked `.sigil-build`. The debug server includes inline maps. Production keeps runtime license headers and omits embedded application sources. Configure the static host for route fallback.
 6. JSX and `h(Component, props, ...children)` supply both `props.children` as an array and variadic children. A Fragment wraps content in a `span` with `display: contents`. Use native table structure. Do not cache a disposed component node for reuse.
+
+## Welcome screens and sign-in cards
+
+Use the standalone [Welcome view](../runtime/welcome.d.ts) in a browser host that supports modal dialogs. Import `runtime/welcome.js` and its scoped `runtime/welcome.css` together. This optional module works with both Sigil and ordinary DOM components. It has no account service, storage or network dependency.
+
+```js
+import { Welcome } from './runtime/welcome.js'
+import './runtime/welcome.css'
+
+const view = Welcome({
+    name: 'Atlas', logo: '/atlas.svg', mode: 'screen',
+    onChoose(id) {
+        page.choices.selected = id
+        view.update(page)
+    },
+    onAction(id) {
+        if (id === 'done') view.dispose()
+    }
+})
+const page = {
+    id: 'scheme', title: 'Choose an appearance',
+    choices: {
+        selected: 'system',
+        items: ['system', 'light', 'dark'].map(id => ({id, label: id, preview: id}))
+    },
+    actions: [{kind: 'primary', id: 'done', label: 'Continue'}],
+    progress: {index: 0, total: 2, label: 'Setup'}
+}
+view.show(page)
+```
+
+Choose `card` for an on-demand prompt. Set `closeLabel` and `onDismiss` together to enable the close button and Escape. Omit `progress` for a single step. Buttons forward stable action IDs to the host. For pending operations, set `busy` on the initiating action and provide a cancel action. Use `status` or `error` for a localized, safe message. Hosts should abort their own pending work before calling `dispose()` on unmount.
+
+Labels render as text. Radio groups support arrow keys, Home and End. A page update preserves focus on a matching control. Built-in motion follows the system preference. Scope colors to the view with `--sw-bg`, `--sw-ink`, `--sw-surface`, `--sw-muted`, `--sw-accent`, `--sw-end` and `--sw-ring`. Check foreground contrast across the gradient when overriding them.

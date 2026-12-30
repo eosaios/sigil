@@ -12,6 +12,13 @@ export const ComponentsPage = defineComponent(() => {
             '28 内置 UI 组件，零外部 CSS 文件，样式内联注入，开箱即用'
         ),
 
+        h('section', { style: 'margin-bottom: 48px;' },
+            h('h2', {}, 'Welcome · 启动引导与登录卡片'),
+            h('p', {}, '按需引入 runtime/welcome.js 和 welcome.css。screen 用于分步设置，card 用于随时打开的单页对话框。'),
+            h('p', {}, '调用 show 展示首屏，使用 update 同步选择、进度与等待状态。宿主处理保存、取消及登录。关闭时调用 dispose 归还焦点。'),
+            h('p', {}, '选择组支持方向键、Home 和 End。提供 closeLabel 和 onDismiss 可启用关闭按钮与 Escape。')
+        ),
+
         // Layout
         h('div', { style: 'margin-bottom: 64px;' },
             h('h2', { style: 'font-size: 22px; font-weight: 600; color: #111827; margin: 0 0 8px 0;' }, '布局组件'),
