@@ -3,6 +3,8 @@
 
 // Testable UI components - exports from ui.js for testing
 export {
+    AlertBanner,
+    AlertDetails,
     Button,
     Card,
     Input,

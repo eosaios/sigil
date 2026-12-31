@@ -7,6 +7,7 @@ mod server;
 mod visitor;
 
 const RUNTIME_JS: &str = include_str!("../runtime/runtime.js");
+const ALERTS_JS: &str = include_str!("../runtime/alerts.js");
 const UI_JS: &str = include_str!("../runtime/ui.js");
 
 use anyhow::Result;

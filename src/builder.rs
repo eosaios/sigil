@@ -138,8 +138,15 @@ fn write_build(
     fs::create_dir_all(&runtime_dir)?;
 
     // Preserve licenses and JS syntax. Ship the same runtime as the standalone CLI.
-    for (file, content) in [("runtime.js", crate::RUNTIME_JS), ("ui.js", crate::UI_JS)] {
-        let output = content.replace("from '/@runtime';", "from './runtime.js';");
+    let modules = [
+        ("runtime.js", crate::RUNTIME_JS),
+        ("alerts.js", crate::ALERTS_JS),
+        ("ui.js", crate::UI_JS),
+    ];
+    for (file, content) in modules {
+        let output = content
+            .replace("from '/@runtime';", "from './runtime.js';")
+            .replace("from '/@alerts';", "from './alerts.js';");
         total_original += content.len();
         total_minified += output.len();
         fs::write(runtime_dir.join(file), output)?;
@@ -163,7 +170,11 @@ fn write_build(
     };
 
     println!("\n📊 Build Summary:");
-    println!("   Files: {} source + 2 runtime", file_stats.len());
+    println!(
+        "   Files: {} source + {} runtime",
+        file_stats.len(),
+        modules.len()
+    );
     println!(
         "   Original: {} → Minified: {} ({}% reduction)",
         format_size(total_original),

@@ -8,6 +8,7 @@ const files = {
     '/': ['text/html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/palette.css"><main></main>'],
     '/palette.css': ['text/css', readFileSync('runtime/palette.css')],
     '/@runtime': ['text/javascript', readFileSync('runtime/runtime.js')],
+    '/@alerts': ['text/javascript', readFileSync('runtime/alerts.js')],
     '/@ui': ['text/javascript', readFileSync('runtime/ui.js')],
 };
 
