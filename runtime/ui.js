@@ -5,6 +5,11 @@
 // Headless + inline styles, zero external dependencies
 
 import { h, signal, computed, defineComponent, range } from '/@runtime';
+import { createAlertComponents, alertStyles } from '/@alerts';
+
+const alerts = createAlertComponents(h);
+export function AlertBanner(props) { return alerts.AlertBanner(props); }
+export function AlertDetails(props) { return alerts.AlertDetails(props); }
 
 // --- Theme ---
 const theme = {
@@ -57,6 +62,7 @@ function css(obj) {
     const bg = theme.colors.gray[50];
     const fg = theme.colors.gray[900];
     style.textContent = [
+        alertStyles,
         '*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }',
         'body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; color: ' + fg + '; background: ' + bg + '; line-height: 1.5; }',
         'input, button, textarea, select { font: inherit; }',

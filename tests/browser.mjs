@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { chromium, webkit } from 'playwright';
 import { checkControls } from './controls.mjs';
+import { checkAlerts } from './alerts.mjs';
 
 const bin = resolve(process.env.SIG || 'target/debug/sig');
 const work = mkdtempSync(join(tmpdir(), 'sigil-'));
@@ -260,6 +261,8 @@ try {
         await page.getByRole('button', {name:'Increment'}).click();
         await page.getByText('Count: 1').waitFor();
     } finally { await browser.close(); }
+    build(resolve('examples/alerts'), output);
+    await Promise.all([checkAlerts(chromium, url), checkAlerts(webkit, url)]);
     build(resolve('demo-project'), output);
     const demo = await chromium.launch();
     try {

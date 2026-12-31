@@ -44,6 +44,8 @@ const ALL_UI_COMPONENTS: &[&str] = &[
     "Pagination",
     "showToast",
     "Alert",
+    "AlertBanner",
+    "AlertDetails",
     "Progress",
     "Skeleton",
     "Dropdown",

@@ -15,6 +15,7 @@ ${
             /from '\/@runtime';/,
             "from './runtime.js';"
         )
+        .replace("from '/@alerts';", "from './alerts.js';")
 }
 `;
 

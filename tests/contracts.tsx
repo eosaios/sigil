@@ -18,3 +18,9 @@ const invalid = <Button variant="busy" />;
 result.value.toFixed();
 // @ts-expect-error invalid column access
 DataTable({ rows: [{ id: 0 }], label: 'Test', rowKey: row => row.missing, columns: [] });
+
+const inspect = {label: 'Inspect', onClick: (event: MouseEvent) => event.preventDefault()};
+const banner = <AlertBanner title="Import" summary="Two skipped rows" action={inspect} tone="warning" />;
+const panel = <AlertDetails title="Import results" metrics={[{label: 'Skipped', value: 2, highlight: true}]} />;
+// @ts-expect-error actions must supply a callback
+const incomplete = <AlertBanner title="Import" summary="Ready" action={{label: 'Inspect'}} />;

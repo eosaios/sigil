@@ -6,7 +6,7 @@
 // npm run test:strict
 
 import { signal, computed, effect, h, Fragment, reactiveTemplate, errorBoundary, defineComponent, onMount, onUnmount } from './runtime.js';
-import { Button, Card, Input, Badge, Avatar, Stack, Flex, Heading, Text, Divider, Stat, Rating } from './ui-testable.js';
+import { AlertBanner, AlertDetails, Button, Card, Input, Badge, Avatar, Stack, Flex, Heading, Text, Divider, Stat, Rating } from './ui-testable.js';
 
 function test_signal_get_set() {
     const s = signal(0);
@@ -222,6 +222,15 @@ function test_lifecycle_onMount_runs_after_render() {
 
 // --- UI Component Tests ---
 
+function test_banner_and_details() {
+    const banner = AlertBanner({ title: 'Import', summary: 'All clear' });
+    if (banner.getAttribute('data-tone') !== 'info') throw new Error('Expected the default info tone');
+    if (banner.getAttribute('aria-label') !== 'Import') throw new Error('Missing banner title');
+    const details = AlertDetails({ title: 'Counts', metrics: [{ label: 'Skipped', value: 0 }] });
+    if (details.getAttribute('aria-label') !== 'Counts') throw new Error('Missing detail title');
+    if (!details.textContent.includes('0')) throw new Error('A zero count must remain visible');
+}
+
 function test_button_creates_element() {
     const btn = Button({ variant: 'primary' }, 'Click Me');
     if (btn.tagName !== 'BUTTON') throw new Error('Button should render a button element');
@@ -331,7 +340,7 @@ const tests = [
     test_define_component,
     test_lifecycle_onMount, test_lifecycle_onUnmount, test_lifecycle_onMount_runs_after_render,
     // UI Components
-    test_button_creates_element, test_button_variants, test_button_disabled,
+    test_banner_and_details, test_button_creates_element, test_button_variants, test_button_disabled,
     test_card_creates_element, test_card_border,
     test_input_creates_element,
     test_badge_creates_element,

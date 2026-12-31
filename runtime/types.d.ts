@@ -549,6 +549,33 @@ declare namespace SigUI {
     }
     export function showToast(message: string, opts?: ToastOptions): void;
 
+    export type AlertTone = 'info' | 'success' | 'warning' | 'danger';
+    export interface AlertAction {
+        label: string;
+        onClick: (event: MouseEvent) => void;
+        disabled?: boolean;
+    }
+    export interface AlertBannerProps {
+        title: string;
+        summary: string | HTMLElement | readonly (string | HTMLElement)[];
+        tone?: AlertTone;
+        action?: AlertAction;
+        more?: readonly AlertAction[];
+        moreLabel?: string;
+        dismiss?: AlertAction;
+    }
+    export interface AlertDetailsProps {
+        title: string;
+        tone?: AlertTone;
+        metrics: readonly { label: string; value: string | number; highlight?: boolean }[];
+        leading?: AlertAction;
+        actions?: readonly AlertAction[];
+        primary?: AlertAction;
+        dismiss?: AlertAction;
+    }
+    export function AlertBanner(props: AlertBannerProps): HTMLElement;
+    export function AlertDetails(props: AlertDetailsProps): HTMLElement;
+
     export interface AlertProps {
         variant?: 'success' | 'danger' | 'warning' | 'info';
         style?: string | Record<string, string>;
@@ -776,6 +803,8 @@ declare const Select: typeof SigUI.Select;
 declare const Pagination: typeof SigUI.Pagination;
 declare const showToast: typeof SigUI.showToast;
 declare const Alert: typeof SigUI.Alert;
+declare const AlertBanner: typeof SigUI.AlertBanner;
+declare const AlertDetails: typeof SigUI.AlertDetails;
 declare const Progress: typeof SigUI.Progress;
 declare const Skeleton: typeof SigUI.Skeleton;
 declare const Dropdown: typeof SigUI.Dropdown;

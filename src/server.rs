@@ -283,6 +283,10 @@ pub async fn start_server(port: u16, root_dir: PathBuf) -> Result<()> {
     let app = Router::new()
         .route("/@runtime", runtime_route)
         .route("/@ui", ui_route)
+        .route(
+            "/@alerts",
+            get(move || async move { javascript(crate::ALERTS_JS) }),
+        )
         .route("/@reload", reload_route)
         .route("/src/*file", compile_route)
         .fallback_service(get(move |req: axum::http::Request<Body>| {
